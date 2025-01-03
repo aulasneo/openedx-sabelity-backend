@@ -156,4 +156,10 @@ setup(
         'Programming Language :: Python :: 3',
         'Programming Language :: Python :: 3.12',
     ],
+    entry_points={
+        "lms.djangoapp": [
+            "openedx_sabelity_backend = openedx_sabelity_backend.apps:OpenedxSabelityBackendConfig",
+        ],
+    },
+
 )

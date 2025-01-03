@@ -11,3 +11,11 @@ class OpenedxSabelityBackendConfig(AppConfig):
     """
 
     name = 'openedx_sabelity_backend'
+    
+    plugin_app = {
+        "settings_config": {
+            "lms.djangoapp": {
+                "common": {"relative_path": "settings.common"},
+            },
+        },
+    }
