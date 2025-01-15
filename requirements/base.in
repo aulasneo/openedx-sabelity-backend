@@ -1,7 +1,9 @@
 # Core requirements for using this application
 -c constraints.txt
 
-Django             # Web application framework
-django-model-utils        # Provides TimeStampedModel abstract base class
-
-openedx-atlas
+Django                     # Web application framework
+django-model-utils         # Provides TimeStampedModel abstract base class
+openedx-atlas             # Open edX utilities
+edx-django-utils          # Required for plugin functionality
+edx-opaque-keys           # Required for course key handling
+djangorestframework       # Required for API development
