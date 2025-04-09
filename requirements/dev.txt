@@ -300,6 +300,9 @@ wheel==0.45.1
     #   -r requirements/pip-tools.txt
     #   pip-tools
 
+stripe==12.0.0
+
+
 # The following packages are considered to be unsafe in a requirements file:
 # pip
 # setuptools
