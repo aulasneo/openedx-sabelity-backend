@@ -7,3 +7,4 @@ openedx-atlas             # Open edX utilities
 edx-django-utils          # Required for plugin functionality
 edx-opaque-keys           # Required for course key handling
 djangorestframework       # Required for API development
+stripe

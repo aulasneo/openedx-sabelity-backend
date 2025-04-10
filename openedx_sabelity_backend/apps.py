@@ -5,6 +5,7 @@ openedx_sabelity_backend Django application initialization.
 from django.apps import AppConfig
 from edx_django_utils.plugins.constants import PluginURLs, PluginSettings
 
+
 class OpenedxSabelityBackendConfig(AppConfig):
     """
     Configuration for the openedx_sabelity_backend Django application.

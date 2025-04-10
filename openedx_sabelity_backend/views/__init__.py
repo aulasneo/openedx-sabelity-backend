@@ -2,12 +2,6 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from opaque_keys import InvalidKeyError
-from opaque_keys.edx.keys import CourseKey
-from cms.djangoapps.contentstore.utils import delete_course
-from xmodule.contentstore.django import contentstore
-from xmodule.modulestore.django import modulestore
-
 
 
 class CourseDeleteView(APIView):
@@ -17,6 +11,12 @@ class CourseDeleteView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, course_key_string):
+        from cms.djangoapps.contentstore.utils import delete_course  # pylint: disable=import-error
+        from opaque_keys import InvalidKeyError
+        from opaque_keys.edx.keys import CourseKey
+        from xmodule.contentstore.django import contentstore
+        from xmodule.modulestore.django import modulestore
+
         try:
             course_key = CourseKey.from_string(course_key_string)
 
