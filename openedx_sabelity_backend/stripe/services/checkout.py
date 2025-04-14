@@ -1,8 +1,8 @@
 from typing import Dict, Any, Optional
-from django.conf import settings
 from django.contrib.auth import get_user_model
 import stripe
 
+from openedx_sabelity_backend.models import StripeProduct, StripePrice
 from openedx_sabelity_backend.stripe.api_caller import BaseStripeService
 from openedx_sabelity_backend.stripe.services.customer import CustomerService
 
@@ -157,42 +157,39 @@ class CheckoutSessionService(BaseStripeService):
         4. Create checkout session
         5. Return enriched checkout session details
         """
-        # Retrieve plan configuration from settings
-        plans_config = getattr(settings, 'STRIPE_PRODUCTS', {})
 
-        if plan_type not in plans_config:
-            raise ValueError(f"Invalid plan: {plan_type}")
+        try:
+            product = StripeProduct.objects.get(stripe_id=plan_type, active=True)
+            price = product.prices.get(billing_cycle=billing_cycle, active=True)
 
-        plan_config = plans_config[plan_type]
-        price_id = plan_config['prices'].get(billing_cycle)
+            metadata = {
+                'plan_type': plan_type,
+                'courses_count': str(product.courses_count),
+                'billing_cycle': billing_cycle
+            }
 
-        if not price_id:
-            raise ValueError(f"Invalid billing cycle: {billing_cycle}")
+            checkout_session = self.create_subscription_checkout(
+                user=user,
+                price_id=price.stripe_id,
+                success_url=success_url,
+                cancel_url=cancel_url,
+                metadata=metadata
+            )
 
-        # Prepare plan-specific metadata
-        metadata = {
-            'plan_type': plan_type,
-            'courses_count': str(plan_config['courses_count']),
-            'billing_cycle': billing_cycle
-        }
+            return {
+                'id': checkout_session.id,
+                'url': checkout_session.url,
+                'plan_type': plan_type,
+                'billing_cycle': billing_cycle,
+                'courses_count': product.courses_count
+            }
 
-        # Create checkout session
-        checkout_session = self.create_subscription_checkout(
-            user=user,
-            price_id=price_id,
-            success_url=success_url,
-            cancel_url=cancel_url,
-            metadata=metadata
-        )
-
-        # Return enriched checkout session details
-        return {
-            'id': checkout_session.id,
-            'url': checkout_session.url,
-            'plan_type': plan_type,
-            'billing_cycle': billing_cycle,
-            'courses_count': plan_config['courses_count']
-        }
+        except StripeProduct.DoesNotExist:
+            raise ValueError(f"Invalid or inactive plan: {plan_type}")
+        except StripePrice.DoesNotExist:
+            raise ValueError(f"Invalid or inactive billing cycle: {billing_cycle} for the plan {plan_type}")
+        except Exception as e:
+            raise ValueError(f"Error creating checkout session: {str(e)}")
 
     def retrieve_session(self, session_id: str) -> Dict[str, Any]:
         """

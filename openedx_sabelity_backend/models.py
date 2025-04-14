@@ -101,7 +101,7 @@ class StripeProduct(models.Model):
     active = models.BooleanField(default=True)
     description = models.TextField(blank=True, null=True)
     metadata = models.JSONField(default=dict)
-    courses_count = models.PositiveIntegerField(default=0)
+    courses_count = models.PositiveIntegerField(default=0) # TODO: Find a way to set from stripe in command import products
 
     def __str__(self):
         return self.name
