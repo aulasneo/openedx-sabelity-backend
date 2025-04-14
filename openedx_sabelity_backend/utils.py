@@ -319,3 +319,30 @@ class CourseInventoryFactory:
         except Exception as e:
             logger.error(f"Error managing courses for subscription {subscription_id}: {str(e)}")
             return False, f"Error: {str(e)}"
+
+
+def update_course_creator_status(user, status='granted'):
+    """
+    Update or create a CourseCreator entry for a user with the specified status.
+    This function properly sets the admin attribute required by the post_save signal.
+
+    Args:
+        user: The User ID of the object whose CourseCreator status should be updated
+        status: The desired CourseCreator state (default: 'granted')
+
+    Returns:
+        bool: True if the operation was successful, False otherwise
+    """
+    try:
+        admin_user = User.objects.filter(is_staff=True).first()
+        course_creator = user.coursecreator
+
+        course_creator.state = status
+        course_creator.admin = admin_user
+        course_creator.save()
+        course_creator.refresh_from_db()
+
+        return True
+    except Exception as e:
+        logger.error(f"Error: {str(e)}")
+        raise

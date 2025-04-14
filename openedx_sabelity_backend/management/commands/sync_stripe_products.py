@@ -3,15 +3,14 @@ from django.core.management.base import BaseCommand
 import stripe
 from django.conf import settings
 
-from openedx_sabelity_backend.models import StripeProduct
+from openedx_sabelity_backend.models import StripeProduct, StripePrice
 
 
 class Command(BaseCommand):
     help = 'Sincroniza productos y precios desde Stripe'
 
     def handle(self, *args, **options):
-        breakpoint()
-        stripe.api_key = settings.STRIPE_SECRET_KEY
+        stripe.api_key = getattr(settings, 'STRIPE_SECRET_KEY', 'sk_test_51RBLmaPNzaCtIkjRdXYr7RxdE9vuJfyBhGugHKyO5MPeZrgQM9fQAb0qHhOrBmcmsS049kw0wgm2FLi86ocIY7Yb00iQnb10Sb')
 
         # Obtener productos de Stripe
         stripe_products = stripe.Product.list(active=True)
@@ -60,5 +59,5 @@ class Command(BaseCommand):
 
             self.stdout.write(
                 self.style.SUCCESS(
-                    f'Sincronizado producto {stripe_product.name} con {stripe_prices.data | length} precios')
+                    f'Sincronizado producto {stripe_product.name}')
             )

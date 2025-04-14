@@ -34,14 +34,14 @@ class BaseStripeService(ApiCallerInterface):
         """
         self.stripe_class = stripe_class
         self.initialize()
-        STRIPE_PUBLIC_KEY = 'sk_test_51RBLmaPNzaCtIkjRdXYr7RxdE9vuJfyBhGugHKyO5MPeZrgQM9fQAb0qHhOrBmcmsS049kw0wgm2FLi86ocIY7Yb00iQnb10Sb'
+        STRIPE_PUBLIC_KEY = 'pk_test_51RBLmaPNzaCtIkjRKaIMtok7DJbAu6icxJJkjyygxlBgmn4sHReYAHPkDT5HPDYnjr1wMLMZtFvp47hKIDgOnCkq009iPAt1A9'
 
     def initialize(self) -> None:
         """
         Configure the Stripe API key from Django settings and set additional
         configuration options.
         """
-        stripe.api_key = getattr(settings, 'STRIPE_SECRET_KEY', 'pk_test_51RBLmaPNzaCtIkjRKaIMtok7DJbAu6icxJJkjyygxlBgmn4sHReYAHPkDT5HPDYnjr1wMLMZtFvp47hKIDgOnCkq009iPAt1A9')
+        stripe.api_key = getattr(settings, 'STRIPE_SECRET_KEY', 'sk_test_51RBLmaPNzaCtIkjRdXYr7RxdE9vuJfyBhGugHKyO5MPeZrgQM9fQAb0qHhOrBmcmsS049kw0wgm2FLi86ocIY7Yb00iQnb10Sb')
         # Optional additional configuration
         stripe.api_version = getattr(settings, 'STRIPE_API_VERSION', '2023-10-16')
 

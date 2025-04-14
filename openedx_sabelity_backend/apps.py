@@ -34,3 +34,8 @@ class OpenedxSabelityBackendConfig(AppConfig):
             }
         }
     }
+
+    def ready(self):
+        from django.conf import settings
+        if hasattr(settings, 'SERVICE_VARIANT') and settings.SERVICE_VARIANT == 'cms':
+            import openedx_sabelity_backend.signals  # noqa
