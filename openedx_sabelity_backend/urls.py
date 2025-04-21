@@ -13,6 +13,7 @@ router.register(r'course-inventory', CourseInventoryViewSet, basename='course-in
 router.register(r'course-subscription', SubscriptionViewSet, basename='course-subscription')
 
 
+
 urlpatterns = [
     path(
         'courses/<str:course_key_string>/delete/',

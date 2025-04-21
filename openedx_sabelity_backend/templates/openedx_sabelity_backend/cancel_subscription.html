@@ -1,0 +1,168 @@
+{% load static %}
+{% load i18n %}
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Proceso de Pago Cancelado</title>
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Bootstrap Icons -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.8.1/font/bootstrap-icons.css">
+    <!-- Custom CSS -->
+    <link href="{% static 'css/styles.css' %}" rel="stylesheet">
+</head>
+<body>
+<div class="container my-5">
+    <div class="row justify-content-center">
+        <div class="col-md-8">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body p-5">
+                    <!-- Encabezado de cancelación -->
+                    <div class="text-center mb-4">
+                        <div class="mb-3">
+                            <i class="bi bi-x-circle-fill text-danger" style="font-size: 4rem;"></i>
+                        </div>
+                        <h1 class="h3 mb-2">Proceso de Pago Cancelado</h1>
+                        <p class="text-muted">Has cancelado el proceso de suscripción. No se ha realizado ningún cargo.</p>
+                    </div>
+
+                    <hr class="my-4">
+
+                    <!-- Detalles de la suscripción -->
+                    <div class="mb-4">
+                        <h4 class="h5 mb-3">Detalles del Plan Seleccionado</h4>
+                        <div class="row">
+                            <div class="col-md-6">
+                                <p class="mb-1"><strong>Plan:</strong> {{ plan_name|default:"Plan de suscripción" }}</p>
+                                <p class="mb-1"><strong>Tipo:</strong> {{ plan_type|default:"" }}</p>
+                                <p class="mb-1"><strong>Email:</strong> {{ customer_email|default:request.user.email }}</p>
+                            </div>
+                            <div class="col-md-6">
+                                <p class="mb-1"><strong>Fecha:</strong> {{ timestamp|date:"j F, Y" }}</p>
+                                <p class="mb-1"><strong>Estado:</strong>
+                                    <span class="badge bg-secondary">Proceso Cancelado</span>
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Mensaje de estado -->
+                    <div class="alert alert-info mb-4">
+                        <h5 class="alert-heading">Información Importante</h5>
+                        <p>Has salido del proceso de pago sin completar la suscripción. No te preocupes, no se ha realizado ningún cargo en tu tarjeta.</p>
+                        <p class="mb-0"><strong>Nota:</strong> Puedes intentar la suscripción nuevamente cuando lo desees, eligiendo el mismo plan u otro que se adapte mejor a tus necesidades.</p>
+                    </div>
+
+                    <!-- Próximos pasos -->
+                    <div class="mb-4">
+                        <h4 class="h5 mb-3">¿Qué puedes hacer ahora?</h4>
+                        <ol class="ps-3">
+                            <li class="mb-2">Volver a nuestros planes de suscripción para revisar otras opciones disponibles.</li>
+                            <li class="mb-2">Contactar a nuestro equipo de soporte si tuviste algún problema técnico durante el proceso de pago.</li>
+{#                            <li class="mb-2">Para cualquier pregunta sobre tu cancelación, por favor <a href="{% url 'contact' %}">contacta a nuestro equipo de soporte</a>.</li>#}
+                        </ol>
+                    </div>
+
+                    <!-- Encuesta de cancelación -->
+                    <div class="mb-4 p-3 bg-light rounded">
+                        <h4 class="h5 mb-3">¿Nos ayudarías a mejorar?</h4>
+                        <p class="mb-3">Nos gustaría saber por qué decidiste no completar la suscripción:</p>
+                        <form id="cancellation-survey">
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="radio" name="cancellation-reason" id="reason1" value="precio">
+                                <label class="form-check-label" for="reason1">El precio no se ajusta a mi presupuesto</label>
+                            </div>
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="radio" name="cancellation-reason" id="reason2" value="contenido">
+                                <label class="form-check-label" for="reason2">Necesito más información sobre los cursos</label>
+                            </div>
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="radio" name="cancellation-reason" id="reason3" value="temporal">
+                                <label class="form-check-label" for="reason3">Quiero pensarlo mejor antes de decidir</label>
+                            </div>
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="radio" name="cancellation-reason" id="reason4" value="problema_tecnico">
+                                <label class="form-check-label" for="reason4">Tuve problemas con el formulario de pago</label>
+                            </div>
+                            <div class="form-check mb-3">
+                                <input class="form-check-input" type="radio" name="cancellation-reason" id="reason5" value="otro">
+                                <label class="form-check-label" for="reason5">Otro motivo</label>
+                            </div>
+                            <div class="mb-3" id="other-reason-container" style="display: none;">
+                                <textarea class="form-control" id="other-reason" rows="3" placeholder="Por favor, cuéntanos más..."></textarea>
+                            </div>
+                            <button type="submit" class="btn btn-outline-secondary">Enviar Respuesta</button>
+                        </form>
+                    </div>
+
+                    <!-- Botones de acción -->
+                    <div class="text-center mt-4">
+                        ===> Corregir error de urls de open edx
+{#                        <a href="{% url 'dashboard' %}" class="btn btn-primary btn-lg px-4">Ir al Dashboard</a>#}
+{#                        <a href="{% url 'home' %}" class="btn btn-outline-secondary btn-lg ms-2">Volver al Inicio</a>#}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Referencia -->
+            <div class="text-center mt-3">
+                <small class="text-muted">Referencia de Sesión: {{ session_id|default:"" }}</small>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Script para el formulario de encuesta -->
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const reason5 = document.getElementById('reason5');
+        const otherReasonContainer = document.getElementById('other-reason-container');
+
+        // Mostrar/ocultar el campo de texto para "Otro motivo"
+        const allReasons = document.querySelectorAll('input[name="cancellation-reason"]');
+        allReasons.forEach(reason => {
+            reason.addEventListener('change', function() {
+                if (reason5.checked) {
+                    otherReasonContainer.style.display = 'block';
+                } else {
+                    otherReasonContainer.style.display = 'none';
+                }
+            });
+        });
+
+        // Manejar el envío del formulario
+        const form = document.getElementById('cancellation-survey');
+        form.addEventListener('submit', function(e) {
+            e.preventDefault();
+
+            // Obtener el valor seleccionado
+            let selectedReason = '';
+            allReasons.forEach(reason => {
+                if (reason.checked) {
+                    selectedReason = reason.value;
+                }
+            });
+
+            // Si es "otro", obtener el texto
+            let otherReasonText = '';
+            if (selectedReason === 'otro') {
+                otherReasonText = document.getElementById('other-reason').value;
+            }
+
+            // Aquí puedes enviar los datos al servidor
+            console.log('Razón de cancelación:', selectedReason);
+            console.log('Detalles adicionales:', otherReasonText);
+
+            // Mostrar mensaje de agradecimiento
+            form.innerHTML = '<div class="alert alert-success">¡Gracias por tus comentarios! Nos ayudarán a mejorar nuestro servicio.</div>';
+        });
+    });
+</script>
+
+<!-- Bootstrap Bundle with Popper -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

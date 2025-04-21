@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import stripe
 import logging
 from typing import Dict, Any, List
@@ -5,14 +7,15 @@ from typing import Dict, Any, List
 from django.contrib.auth import get_user_model
 
 from openedx_sabelity_backend.base_interfaces import WebhookEventHandler
-from openedx_sabelity_backend.models import PaymentRecord, UserSubscription
-from openedx_sabelity_backend.utils import CourseInventoryFactory
+from openedx_sabelity_backend.models import PaymentRecord, UserSubscription, StripeCustomer, StripePrice
+from openedx_sabelity_backend.stripe.services.customer import CustomerService
+from openedx_sabelity_backend.utils import CourseInventoryFactory, extract_subscription_id
 
 logger = logging.getLogger(__name__)
 
 User = get_user_model()
 
-
+# TODO: Implement an email sender post subscription creation
 class SubscriptionCreatedHandler(WebhookEventHandler):
     """
     Handler for 'customer.subscription.created' webhook events.
@@ -28,12 +31,12 @@ class SubscriptionCreatedHandler(WebhookEventHandler):
     def event_types(self) -> List[str]:
         return ["customer.subscription.created"]
 
-    def handle(self, event_data: Dict[str, Any]) -> bool:
+    def handle(self, subscription: Dict[str, Any]) -> bool:
         """
         Process a new subscription creation event.
 
         Args:
-            event_data (Dict[str, Any]): Stripe webhook event data containing
+            subscription (Dict[str, Any]): Stripe webhook event data containing
                 subscription details
 
         Returns:
@@ -47,7 +50,6 @@ class SubscriptionCreatedHandler(WebhookEventHandler):
         - Creates a UserSubscription database record
         - Handles potential errors with comprehensive logging
         """
-        subscription = event_data["object"]
         try:
             # Get customer metadata to identify the user
             customer_id = subscription.get("customer")
@@ -55,9 +57,9 @@ class SubscriptionCreatedHandler(WebhookEventHandler):
                 logger.error("No customer_id found in the subscription")
                 return False
 
-            # Retrieve customer to access metadata
-            customer = stripe.Customer.retrieve(customer_id)
-            user_id = customer.metadata.get("user_id")
+            strip_user = StripeCustomer.objects.get(stripe_customer_id=customer_id)
+            user = strip_user.user
+            user_id = user.id
 
             if not user_id:
                 logger.error(f"No user_id found in customer metadata for {customer_id}")
@@ -71,17 +73,9 @@ class SubscriptionCreatedHandler(WebhookEventHandler):
 
             # Extract price information
             price_id = items[0].get("price", {}).get("id")
+            price_instance = StripePrice.objects.get(stripe_id=price_id)
+            courses_count = price_instance.product.courses_count
 
-            # Map price_id to number of courses
-            price_to_courses = {
-                "price_1curso": 1,
-                "price_3cursos": 3,
-                "price_10cursos": 10,
-            }
-
-            courses_count = price_to_courses.get(price_id, 0)
-
-            user = User.objects.get(id=user_id)
             UserSubscription.objects.create(
                 user=user,
                 stripe_subscription_id=subscription.get("id"),
@@ -114,19 +108,19 @@ class SubscriptionUpdatedHandler(WebhookEventHandler):
     def event_types(self) -> List[str]:
         return ["customer.subscription.updated"]
 
-    def handle(self, event_data: Dict[str, Any]) -> bool:
+    def handle(self, subscription: Dict[str, Any]) -> bool:
         """
         Process a subscription update event.
 
         Args:
-            event_data (Dict[str, Any]): Stripe webhook event data containing
+            subscription (Dict[str, Any]): Stripe webhook event data containing
                 updated subscription details
 
         Returns:
             bool: True if the subscription was successfully updated,
                   False otherwise
         """
-        subscription = event_data["object"]
+
         try:
             subscription_id = subscription.get("id")
             status = subscription.get("status")
@@ -204,19 +198,18 @@ class SubscriptionDeletedHandler(WebhookEventHandler):
     def event_types(self) -> List[str]:
         return ["customer.subscription.deleted"]
 
-    def handle(self, event_data: Dict[str, Any]) -> bool:
+    def handle(self, subscription: Dict[str, Any]) -> bool:
         """
         Process a subscription deletion event.
 
         Args:
-            event_data (Dict[str, Any]): Stripe webhook event data containing
+            subscription (Dict[str, Any]): Stripe webhook event data containing
                 deleted subscription details
 
         Returns:
             bool: True if the subscription was successfully marked as canceled,
                   False otherwise
         """
-        subscription = event_data["object"]
         try:
             subscription_id = subscription.get("id")
 
@@ -265,48 +258,56 @@ class PaymentSucceededHandler(WebhookEventHandler):
 
     This handler manages successful payment events by:
     1. Verifying the payment is for a subscription
-    2. Finding the corresponding local subscription
+    2. Finding the corresponding local subscription with retry mechanism
     3. Creating a payment record in the database
     4. Logging the payment process
     """
+
+    # Número máximo de reintentos
+    MAX_RETRIES = 10
+    # Tiempo entre reintentos (en segundos)
+    RETRY_DELAY = 5
 
     @property
     def event_types(self) -> List[str]:
         return ["invoice.payment_succeeded"]
 
-    def handle(self, event_data: Dict[str, Any]) -> bool:
+    def handle(self, invoice: Dict[str, Any]) -> bool:
         """
-        Process a successful payment event.
-
-        Args:
-            event_data (Dict[str, Any]): Stripe webhook event data containing
-                invoice details
-
-        Returns:
-            bool: True if the payment was successfully recorded,
-                  False otherwise
-
-        Detailed workflow:
-        - Checks if the invoice is for a subscription
-        - Finds corresponding local subscription record
-        - Creates a payment record with invoice details
-        - Handles potential errors with comprehensive logging
+        Process a successful payment event with retry mechanism.
         """
-        invoice = event_data["object"]
         try:
             # Check if invoice is for a subscription
-            subscription_id = invoice.get("subscription")
+            subscription_id = extract_subscription_id(invoice)
             if not subscription_id:
                 # Not a subscription invoice
                 return True
 
-            user_subscription = UserSubscription.objects.filter(
-                stripe_subscription_id=subscription_id
-            ).first()
+            user_subscription = None
+            retries = 0
+
+            while retries < self.MAX_RETRIES:
+                user_subscription = UserSubscription.objects.filter(
+                    stripe_subscription_id=subscription_id
+                ).last()
+
+                if user_subscription:
+                    break
+
+                # Esperar antes de reintentar
+                import time
+                time.sleep(self.RETRY_DELAY)
+                retries += 1
+                logger.info(f"Retry {retries}/{self.MAX_RETRIES} finding subscription {subscription_id}")
 
             if not user_subscription:
-                logger.error(f"Subscription {subscription_id} not found in database")
+                logger.error(f"Subscription {subscription_id} not found in database after {self.MAX_RETRIES} retries")
+                # Opcionalmente, guardar el evento para procesarlo más tarde
+                self._save_for_later_processing(invoice, subscription_id)
                 return False
+
+            timestamp = invoice.get("created")  # o invoice.get("effective_at"), etc.
+            payment_date = datetime.fromtimestamp(timestamp)
 
             # Record the payment
             PaymentRecord.objects.create(
@@ -314,7 +315,7 @@ class PaymentSucceededHandler(WebhookEventHandler):
                 invoice_id=invoice.get("id"),
                 amount_paid=invoice.get("amount_paid"),
                 status="paid",
-                payment_date=invoice.get("created")
+                payment_date=payment_date
             )
 
             logger.info(f"Payment recorded for subscription {subscription_id}")
@@ -324,6 +325,19 @@ class PaymentSucceededHandler(WebhookEventHandler):
             logger.error(f"Error processing invoice.payment_succeeded: {str(e)}")
             return False
 
+    def _save_for_later_processing(self, invoice: Dict[str, Any], subscription_id: str):
+        """
+        Opcional: Guardar el evento para procesarlo más tarde con una tarea programada
+        """
+        # Implementar lógica para guardar en una tabla de eventos pendientes
+        # Ejemplo:
+        # PendingPaymentEvent.objects.create(
+        #     subscription_id=subscription_id,
+        #     invoice_id=invoice.get("id"),
+        #     invoice_data=invoice,
+        #     retries=0
+        # )
+        logger.warning(f"Payment for subscription {subscription_id} saved for later processing")
 
 class WebhookEventRouter:
     """

@@ -346,3 +346,19 @@ def update_course_creator_status(user, status='granted'):
     except Exception as e:
         logger.error(f"Error: {str(e)}")
         raise
+
+
+def extract_subscription_id(invoice):
+    line_items = getattr(invoice.lines, "data", None)
+
+    if not line_items:
+        return None
+
+    for line in line_items:
+        parent = getattr(line, "parent", None)
+        if parent and parent.get("type") == "subscription_item_details":
+            subscription_details = parent.get("subscription_item_details")
+            if subscription_details:
+                return subscription_details.get("subscription")
+
+    return None
