@@ -1,14 +1,12 @@
 from datetime import datetime
 
-import stripe
 import logging
 from typing import Dict, Any, List
 
 from django.contrib.auth import get_user_model
 
 from openedx_sabelity_backend.base_interfaces import WebhookEventHandler
-from openedx_sabelity_backend.models import PaymentRecord, UserSubscription, StripeCustomer, StripePrice
-from openedx_sabelity_backend.stripe.services.customer import CustomerService
+from openedx_sabelity_backend.models import PaymentRecord, UserSubscription, StripeCustomer, Plan, Product
 from openedx_sabelity_backend.utils import CourseInventoryFactory, extract_subscription_id
 
 logger = logging.getLogger(__name__)
@@ -58,8 +56,7 @@ class SubscriptionCreatedHandler(WebhookEventHandler):
                 return False
 
             strip_user = StripeCustomer.objects.get(stripe_customer_id=customer_id)
-            user = strip_user.user
-            user_id = user.id
+            user_id = strip_user.user.id
 
             if not user_id:
                 logger.error(f"No user_id found in customer metadata for {customer_id}")
@@ -73,16 +70,13 @@ class SubscriptionCreatedHandler(WebhookEventHandler):
 
             # Extract price information
             price_id = items[0].get("price", {}).get("id")
-            price_instance = StripePrice.objects.get(stripe_id=price_id)
-            courses_count = price_instance.product.courses_count
+            price_instance = Plan.objects.get(stripe_id=price_id)
 
             UserSubscription.objects.create(
-                user=user,
+                customer=strip_user,
                 stripe_subscription_id=subscription.get("id"),
-                stripe_customer_id=customer_id,
-                stripe_price_id=price_id,
-                courses_count=courses_count,
-                status=subscription.get("status")
+                status=subscription.get("status"),
+                plan=price_instance,
             )
 
             logger.info(f"Subscription {subscription.get('id')} processed successfully for user {user_id}")
@@ -134,42 +128,10 @@ class SubscriptionUpdatedHandler(WebhookEventHandler):
                 return False
 
             # Save the previous course count before updating
-            old_courses_count = user_subscription.courses_count
             old_status = user_subscription.status
 
             # Update status
             user_subscription.status = status
-
-            # Check if there's a plan change
-            items = subscription.get('items', {}).get('data', [])
-            if items:
-                new_price_id = items[0].get('price', {}).get('id')
-
-                if new_price_id != user_subscription.stripe_price_id:
-                    # Map to new course count
-                    price_to_courses = {
-                        "price_1curso": 1,
-                        "price_3cursos": 3,
-                        "price_10cursos": 10,
-                    }
-
-                    new_courses_count = price_to_courses.get(new_price_id, 0)
-                    user_subscription.stripe_price_id = new_price_id
-                    user_subscription.courses_count = new_courses_count
-
-                    # Manage course inventory changes
-                    inventory_service = CourseInventoryFactory()
-                    success, message = inventory_service.manage_courses_on_subscription_change(
-                        str(user_subscription.id),
-                        old_courses_count,
-                        new_courses_count
-                    )
-
-                    if not success:
-                        logger.warning(
-                            f"Issue managing course inventory for updated subscription {subscription_id}: {message}")
-                    else:
-                        logger.info(f"Course inventory updated: {old_courses_count} -> {new_courses_count}. {message}")
 
             # Save changes
             user_subscription.save()
@@ -263,9 +225,9 @@ class PaymentSucceededHandler(WebhookEventHandler):
     4. Logging the payment process
     """
 
-    # Número máximo de reintentos
+    # Maximum number of retries
     MAX_RETRIES = 10
-    # Tiempo entre reintentos (en segundos)
+    # Time between retries (in seconds)
     RETRY_DELAY = 5
 
     @property
@@ -294,7 +256,6 @@ class PaymentSucceededHandler(WebhookEventHandler):
                 if user_subscription:
                     break
 
-                # Esperar antes de reintentar
                 import time
                 time.sleep(self.RETRY_DELAY)
                 retries += 1
@@ -302,7 +263,6 @@ class PaymentSucceededHandler(WebhookEventHandler):
 
             if not user_subscription:
                 logger.error(f"Subscription {subscription_id} not found in database after {self.MAX_RETRIES} retries")
-                # Opcionalmente, guardar el evento para procesarlo más tarde
                 self._save_for_later_processing(invoice, subscription_id)
                 return False
 
@@ -327,10 +287,10 @@ class PaymentSucceededHandler(WebhookEventHandler):
 
     def _save_for_later_processing(self, invoice: Dict[str, Any], subscription_id: str):
         """
-        Opcional: Guardar el evento para procesarlo más tarde con una tarea programada
+        Optional: Save the event to process later with a scheduled task
         """
-        # Implementar lógica para guardar en una tabla de eventos pendientes
-        # Ejemplo:
+        # Implement a Celery task to save if payment not change
+        # Example:
         # PendingPaymentEvent.objects.create(
         #     subscription_id=subscription_id,
         #     invoice_id=invoice.get("id"),
@@ -338,6 +298,275 @@ class PaymentSucceededHandler(WebhookEventHandler):
         #     retries=0
         # )
         logger.warning(f"Payment for subscription {subscription_id} saved for later processing")
+
+
+class ProductCreatedHandler(WebhookEventHandler):
+    """
+    Handler for 'product.created' webhook events.
+
+    This handler processes new Stripe product events by:
+    1. Extracting product information from the event
+    2. Creating a database record for the new product
+    3. Logging the process for tracking and debugging
+    """
+
+    @property
+    def event_types(self) -> List[str]:
+        return ["product.created"]
+
+    def handle(self, product: Dict[str, Any]) -> bool:
+        """
+        Process a new product creation event.
+
+        Args:
+            product (Dict[str, Any]): Stripe webhook event data containing
+                product details
+
+        Returns:
+            bool: True if the product was successfully processed,
+                  False otherwise
+        """
+        try:
+            # Extract product information
+            product_id = product.get("id")
+            name = product.get("name")
+            description = product.get("description")
+            active = product.get("active", True)
+
+            # Extract courses_count from metadata
+            metadata = product.get("metadata", {})
+            courses_count = 0  # Default value
+
+            # Try to get courses_count from metadata
+            if metadata and "courses_count" in metadata:
+                try:
+                    courses_count = int(metadata["courses_count"])
+                except (ValueError, TypeError):
+                    logger.warning(
+                        f"Invalid courses_count value in product {product_id} metadata: {metadata.get('courses_count')}"
+                    )
+
+            # Create new product
+            Product.objects.create(
+                stripe_id=product_id,
+                name=name,
+                description=description,
+                active=active,
+                # Note: courses_count needs to be set from somewhere else
+                # as it's not part of the standard Stripe product data
+                courses_count=courses_count
+            )
+
+            logger.info(f"Product {product_id} created successfully")
+            return True
+
+        except Exception as e:
+            logger.error(f"Error processing product.created: {str(e)}")
+            return False
+
+
+class PriceCreatedHandler(WebhookEventHandler):
+    """
+    Handler for 'price.created' webhook events.
+
+    This handler processes new Stripe price events by:
+    1. Extracting price information from the event
+    2. Finding the associated product
+    3. Creating a database record for the new price/plan
+    4. Logging the process for tracking and debugging
+    """
+
+    @property
+    def event_types(self) -> List[str]:
+        return ["price.created"]
+
+    def handle(self, price: Dict[str, Any]) -> bool:
+        """
+        Process a new price creation event.
+
+        Args:
+            price (Dict[str, Any]): Stripe webhook event data containing
+                price details
+
+        Returns:
+            bool: True if the price was successfully processed,
+                  False otherwise
+        """
+        try:
+            # Extract price information
+            price_id = price.get("id")
+            product_id = price.get("product")
+            currency = price.get("currency", "usd")
+            unit_amount = price.get("unit_amount", 0)
+            active = price.get("active", True)
+
+            # Get recurring information
+            recurring = price.get("recurring", {})
+            billing_cycle = recurring.get("interval", "month")
+
+            # Check if product exists
+            try:
+                product = Product.objects.get(stripe_id=product_id)
+            except Product.DoesNotExist:
+                logger.error(f"Product {product_id} not found for price {price_id}")
+                return False
+
+            # Create new plan
+            Plan.objects.create(
+                stripe_id=price_id,
+                product=product,
+                currency=currency,
+                billing_cycle=billing_cycle,
+                unit_amount=unit_amount,
+                active=active
+            )
+
+            logger.info(f"Price {price_id} created successfully for product {product_id}")
+            return True
+
+        except Exception as e:
+            logger.error(f"Error processing price.created: {str(e)}")
+            return False
+
+
+class PriceUpdatedHandler(WebhookEventHandler):
+    """
+    Handler for 'price.updated' webhook events.
+
+    This handler processes updated Stripe price events by:
+    1. Finding the existing plan in the database
+    2. Updating price/plan information
+    3. Saving changes and logging the update
+    """
+
+    @property
+    def event_types(self) -> List[str]:
+        return ["price.updated"]
+
+    def handle(self, price: Dict[str, Any]) -> bool:
+        """
+        Process a price update event.
+
+        Args:
+            price (Dict[str, Any]): Stripe webhook event data containing
+                updated price details
+
+        Returns:
+            bool: True if the price was successfully updated,
+                  False otherwise
+        """
+        try:
+            # Extract price information
+            price_id = price.get("id")
+            product_id = price.get("product")
+            currency = price.get("currency", "usd")
+            unit_amount = price.get("unit_amount", 0)
+            active = price.get("active", True)
+
+            # Get recurring information
+            recurring = price.get("recurring", {})
+            billing_cycle = recurring.get("interval", "month")
+
+            # Extract additional metadata if available
+            metadata = price.get("metadata", {})
+
+            # Find existing plan
+            existing_plan = Plan.objects.filter(stripe_id=price_id).first()
+            if not existing_plan:
+                logger.error(f"Price {price_id} not found for update")
+                return False
+
+            # Update basic fields
+            existing_plan.currency = currency
+            existing_plan.unit_amount = unit_amount
+            existing_plan.billing_cycle = billing_cycle
+            existing_plan.active = active
+
+            # If the product ID changed, update the product relationship
+            if product_id and product_id != existing_plan.product.stripe_id:
+                try:
+                    new_product = Product.objects.get(stripe_id=product_id)
+                    existing_plan.product = new_product
+                except Product.DoesNotExist:
+                    logger.error(f"Product {product_id} not found for price {price_id} update")
+                    # Continue with other updates even if product not found
+
+            # Save changes
+            existing_plan.save()
+            logger.info(f"Price {price_id} updated successfully")
+            return True
+
+        except Exception as e:
+            logger.error(f"Error processing price.updated: {str(e)}")
+            return False
+
+
+class ProductUpdatedHandler(WebhookEventHandler):
+    """
+    Handler for 'product.updated' webhook events.
+
+    This handler processes updated Stripe product events by:
+    1. Finding the existing product in the database
+    2. Updating product information including metadata
+    3. Saving changes and logging the update
+    """
+
+    @property
+    def event_types(self) -> List[str]:
+        return ["product.updated"]
+
+    def handle(self, product: Dict[str, Any]) -> bool:
+        """
+        Process a product update event.
+
+        Args:
+            product (Dict[str, Any]): Stripe webhook event data containing
+                updated product details
+
+        Returns:
+            bool: True if the product was successfully updated,
+                  False otherwise
+        """
+        try:
+            # Extract product information
+            product_id = product.get("id")
+            name = product.get("name")
+            description = product.get("description")
+            active = product.get("active", True)
+
+            # Extract courses_count from metadata
+            metadata = product.get("metadata", {})
+
+            # Find existing product
+            existing_product = Product.objects.filter(stripe_id=product_id).first()
+            if not existing_product:
+                logger.error(f"Product {product_id} not found for update")
+                return False
+
+            # Update basic fields
+            existing_product.name = name
+            existing_product.description = description
+            existing_product.active = active
+
+            # Update courses_count if present in metadata
+            if metadata and "courses_count" in metadata:
+                try:
+                    existing_product.courses_count = int(metadata["courses_count"])
+                except (ValueError, TypeError):
+                    logger.warning(
+                        f"Invalid courses_count value in product {product_id} metadata: {metadata.get('courses_count')}"
+                    )
+
+            # Save changes
+            existing_product.save()
+            logger.info(
+                f"Product {product_id} updated successfully with courses_count: {existing_product.courses_count}")
+            return True
+
+        except Exception as e:
+            logger.error(f"Error processing product.updated: {str(e)}")
+            return False
+
 
 class WebhookEventRouter:
     """
@@ -373,6 +602,10 @@ class WebhookEventRouter:
             SubscriptionUpdatedHandler(),
             SubscriptionDeletedHandler(),
             PaymentSucceededHandler(),
+            ProductCreatedHandler(),
+            PriceCreatedHandler(),
+            ProductUpdatedHandler(),
+            PriceUpdatedHandler(),
             # Add more handlers here
         ]
 

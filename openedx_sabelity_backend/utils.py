@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 import logging
 
-from openedx_sabelity_backend.models import UserSubscription, UserCourse
+from openedx_sabelity_backend.models import UserSubscription, CustomerCourse
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -43,7 +43,7 @@ class CourseInventoryFactory:
             total_courses = sum(sub.courses_count for sub in active_subscriptions)
 
             # Count already assigned courses
-            assigned_courses_count = UserCourse.objects.filter(
+            assigned_courses_count = CustomerCourse.objects.filter(
                 user_id=user_id
             ).count()
 
@@ -86,7 +86,7 @@ class CourseInventoryFactory:
             )
 
             # Get assigned courses
-            assigned_courses = UserCourse.objects.filter(user=user)
+            assigned_courses = CustomerCourse.objects.filter(user=user)
 
             # Calculate totals
             total_courses = sum(sub.courses_count for sub in subscriptions)
@@ -161,7 +161,7 @@ class CourseInventoryFactory:
             user = User.objects.get(id=user_id)
 
             # Check if course is already assigned
-            if UserCourse.objects.filter(user=user, course_id=course_id).exists():
+            if CustomerCourse.objects.filter(user=user, course_id=course_id).exists():
                 return False, "Course already assigned to this user"
 
             # Check if user has available courses
@@ -182,7 +182,7 @@ class CourseInventoryFactory:
             subscription = subscriptions.first()
 
             # Create the course assignment
-            UserCourse.objects.create(
+            CustomerCourse.objects.create(
                 user=user,
                 course_id=course_id,
                 subscription=subscription
@@ -217,7 +217,7 @@ class CourseInventoryFactory:
             user = User.objects.get(id=user_id)
 
             # Find the course assignment
-            course_assignment = UserCourse.objects.filter(
+            course_assignment = CustomerCourse.objects.filter(
                 user=user,
                 course_id=course_id
             ).first()
@@ -283,7 +283,7 @@ class CourseInventoryFactory:
             other_courses_count = sum(sub.courses_count for sub in other_subscriptions)
 
             # Get total assigned courses
-            assigned_courses_count = UserCourse.objects.filter(user=user).count()
+            assigned_courses_count = CustomerCourse.objects.filter(user=user).count()
 
             # Calculate if any courses need to be unassigned
             # If other subscriptions can cover all assigned courses, no need to unassign
@@ -300,7 +300,7 @@ class CourseInventoryFactory:
                 return True, "No courses need to be unassigned"
 
             # Get courses assigned to this subscription, ordered by assignment date (newest first)
-            courses_to_unassign = UserCourse.objects.filter(
+            courses_to_unassign = CustomerCourse.objects.filter(
                 subscription=subscription
             ).order_by('-assigned_at')[:to_unassign]
 

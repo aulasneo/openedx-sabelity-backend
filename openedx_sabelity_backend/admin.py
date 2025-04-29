@@ -3,10 +3,10 @@ from django.utils.html import format_html
 from .models import (
     StripeCustomer,
     UserSubscription,
-    UserCourse,
+    CustomerCourse,
     PaymentRecord,
-    StripeProduct,
-    StripePrice
+    Product,
+    Plan
 )
 
 
@@ -22,41 +22,53 @@ class StripeCustomerAdmin(admin.ModelAdmin):
 
 @admin.register(UserSubscription)
 class UserSubscriptionAdmin(admin.ModelAdmin):
-    list_display = ('user', 'stripe_subscription_id', 'status', 'courses_display', 'created_at', 'updated_at')
+    list_display = ('get_username', 'plan', 'status', 'stripe_subscription_id', 'created_at', 'used_courses',
+                    'available_courses_display')
     list_filter = ('status', 'created_at')
-    search_fields = ('user__username', 'user__email', 'stripe_subscription_id', 'stripe_customer_id')
-    raw_id_fields = ('user',)
-    readonly_fields = ('created_at', 'updated_at', 'canceled_at')
+    search_fields = ('customer__user__username', 'customer__user__email', 'stripe_subscription_id')
+    raw_id_fields = ('customer', 'plan')
 
-    def courses_display(self, obj):
-        return f"{obj.used_courses}/{obj.courses_count}"
+    def get_username(self, obj):
+        return obj.customer.user.username
 
-    courses_display.short_description = "Cursos (usados/total)"
+    get_username.short_description = "Usuario"
+    get_username.admin_order_field = 'customer__user__username'
+
+    def available_courses_display(self, obj):
+        return obj.available_courses()
+
+    available_courses_display.short_description = "Cursos disponibles"
 
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('user')
+        return super().get_queryset(request).select_related('customer', 'customer__user', 'plan')
 
 
-@admin.register(UserCourse)
-class UserCourseAdmin(admin.ModelAdmin):
-    list_display = ('user', 'course_id', 'subscription_info', 'assigned_at', 'expires_at')
+@admin.register(CustomerCourse)
+class CustomerCourseAdmin(admin.ModelAdmin):
+    list_display = ('get_username', 'course_id', 'subscription_info', 'assigned_at', 'expires_at')
     list_filter = ('assigned_at',)
-    search_fields = ('user__username', 'user__email', 'course_id')
-    raw_id_fields = ('user', 'subscription')
+    search_fields = ('customer__user__username', 'customer__user__email', 'course_id')
+    raw_id_fields = ('customer',)
+
+    def get_username(self, obj):
+        return obj.customer.user.username
+    get_username.short_description = "Usuario"
+    get_username.admin_order_field = 'customer__user__username'
 
     def subscription_info(self, obj):
-        if obj.subscription:
+        subscriptions = obj.customer.subscriptions.filter(status='active').first()
+        if subscriptions:
             return format_html(
                 '<a href="{}">{}</a>',
-                f'/admin/yourapp/usersubscription/{obj.subscription.id}/change/',
-                f"{obj.subscription.stripe_subscription_id[:10]}... ({obj.subscription.status})"
+                reverse('admin:openedx_sabelity_backend_usersubscription_change', args=[subscriptions.id]),
+                f"{subscriptions.stripe_subscription_id[:10]}... ({subscriptions.status})"
             )
         return "-"
 
-    subscription_info.short_description = "Suscripción"
+    subscription_info.short_description = "Subscription"
 
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('user', 'subscription')
+        return super().get_queryset(request).select_related('customer', 'customer__user')
 
 
 @admin.register(PaymentRecord)
@@ -68,28 +80,27 @@ class PaymentRecordAdmin(admin.ModelAdmin):
     def subscription_link(self, obj):
         return format_html(
             '<a href="{}">{}</a>',
-            f'/admin/yourapp/usersubscription/{obj.user_subscription.id}/change/',
             obj.user_subscription.stripe_subscription_id[:15]
         )
 
-    subscription_link.short_description = "Suscripción"
+    subscription_link.short_description = "Subscription"
 
     def user_info(self, obj):
         return obj.user_subscription.user.username
 
-    user_info.short_description = "Usuario"
+    user_info.short_description = "User"
 
     def amount_display(self, obj):
         return f"${obj.amount_paid / 100:.2f}"
 
-    amount_display.short_description = "Importe"
+    amount_display.short_description = "Amount"
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('user_subscription', 'user_subscription__user')
 
 
-class StripePriceInline(admin.TabularInline):
-    model = StripePrice
+class PlanInline(admin.TabularInline):
+    model = Plan
     extra = 0
     fields = ('stripe_id', 'billing_cycle', 'amount_display', 'currency', 'active')
     readonly_fields = ('amount_display',)
@@ -102,12 +113,12 @@ class StripePriceInline(admin.TabularInline):
     amount_display.short_description = "Importe"
 
 
-@admin.register(StripeProduct)
-class StripeProductAdmin(admin.ModelAdmin):
+@admin.register(Product)
+class ProductAdmin(admin.ModelAdmin):
     list_display = ('name', 'stripe_id', 'courses_count', 'active', 'price_options')
     list_filter = ('active',)
     search_fields = ('name', 'stripe_id')
-    inlines = [StripePriceInline]
+    inlines = [PlanInline]
 
     def price_options(self, obj):
         prices = obj.prices.filter(active=True)
@@ -120,11 +131,11 @@ class StripeProductAdmin(admin.ModelAdmin):
             )
         )
 
-    price_options.short_description = "Precios activos"
+    price_options.short_description = "Active Prices"
 
 
-@admin.register(StripePrice)
-class StripePriceAdmin(admin.ModelAdmin):
+@admin.register(Plan)
+class PlanAdmin(admin.ModelAdmin):
     list_display = ('stripe_id', 'product_name', 'get_amount_display', 'billing_cycle', 'active')
     list_filter = ('active', 'billing_cycle', 'currency')
     search_fields = ('stripe_id', 'product__name')
@@ -132,11 +143,10 @@ class StripePriceAdmin(admin.ModelAdmin):
     def product_name(self, obj):
         return format_html(
             '<a href="{}">{}</a>',
-            f'/admin/yourapp/stripeproduct/{obj.product.id}/change/',
             obj.product.name
         )
 
-    product_name.short_description = "Producto"
+    product_name.short_description = "Product"
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('product')

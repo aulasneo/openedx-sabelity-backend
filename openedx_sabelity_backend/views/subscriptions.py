@@ -9,7 +9,7 @@ from django.contrib import messages
 
 from openedx_sabelity_backend import errors
 from openedx_sabelity_backend.base_interfaces import logger
-from openedx_sabelity_backend.models import StripeProduct, UserSubscription
+from openedx_sabelity_backend.models import Product, UserSubscription
 from openedx_sabelity_backend.serializers.products import ProductSerializer
 from openedx_sabelity_backend.stripe.services.checkout import CheckoutSessionService
 
@@ -33,14 +33,14 @@ class SubscriptionViewSet(viewsets.ViewSet):
         Request Body:
         {
             "plan_type": "prod_S5rLn3ISHCMmB1",
-            "billing_cycle": "monthly" // optional, default: "monthly"
+            "billing_cycle": "month" // optional, default: "month"
         }
 
         Returns:
             Response with checkout session details or error
         """
-        plan_type = request.data.get('plan_type', 'prod_S5rLn3ISHCMmB1')
-        billing_cycle = request.data.get('billing_cycle', 'monthly')
+        plan_type = request.data.get('plan_type', 'prod_SAlhJ3R2HsYiHP')
+        billing_cycle = request.data.get('billing_cycle', 'month')
 
         if not plan_type:
             return Response(
@@ -73,7 +73,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def list_products(self, request, *args, **kwargs):
         try:
-            products = StripeProduct.objects.all().order_by('-name')
+            products = Product.objects.all().order_by('-name')
             data = ProductSerializer(products, many=True).data
 
             if not data:
@@ -110,36 +110,28 @@ class SubscriptionViewSet(viewsets.ViewSet):
             return redirect('subscription_plans')
 
         try:
-            # Usar el servicio de checkout para recuperar la sesión
             session = self.checkout_service.retrieve_session(session_id)
-
-            # Obtener información de la suscripción
             subscription_id = session.get('subscription')
 
-            # Verificar si la suscripción ya existe en nuestra base de datos (creada por webhook)
             subscription_activated = False
             if subscription_id:
                 subscription_activated = UserSubscription.objects.filter(
-                    user=request.user,
+                    customer__user=request.user,
                     stripe_subscription_id=subscription_id,
                     status="active"
                 ).exists()
 
-            # Obtener información del plan desde los metadatos
             metadata = session.get('metadata', {})
             plan_type = metadata.get('plan_type', '')
             courses_count = metadata.get('courses_count', '0')
 
-            # Intentar obtener más información del plan desde la base de datos
-            plan_name = "Plan de suscripción"
             try:
-                if plan_type:
-                    product = StripeProduct.objects.get(stripe_id=plan_type)
-                    plan_name = product.name
-            except StripeProduct.DoesNotExist:
-                logger.warning(f"No se encontró el producto con ID {plan_type}")
+                product = Product.objects.get(stripe_id=plan_type)
+                plan_name = product.name
+            except Product.DoesNotExist:
+                logger.warning(f"The product does not exist {plan_type}")
+                return redirect('subscription_plans')
 
-            # Contexto para la plantilla
             context = {
                 'session_id': session_id,
                 'subscription_id': subscription_id,
@@ -178,9 +170,9 @@ class SubscriptionViewSet(viewsets.ViewSet):
 
             if plan_type:
                 try:
-                    product = StripeProduct.objects.get(stripe_id=plan_type)
+                    product = Product.objects.get(stripe_id=plan_type)
                     plan_name = product.name
-                except StripeProduct.DoesNotExist:
+                except Product.DoesNotExist:
                     logger.info(f"No se encontró producto para plan_type={plan_type}")
 
             # Contexto para la plantilla

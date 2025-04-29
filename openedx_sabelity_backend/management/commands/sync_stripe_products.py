@@ -3,7 +3,7 @@ from django.core.management.base import BaseCommand
 import stripe
 from django.conf import settings
 
-from openedx_sabelity_backend.models import StripeProduct, StripePrice
+from openedx_sabelity_backend.models import Product, Plan
 
 
 class Command(BaseCommand):
@@ -17,7 +17,7 @@ class Command(BaseCommand):
 
         for stripe_product in stripe_products.data:
             # Crear o actualizar producto en base de datos
-            product, created = StripeProduct.objects.update_or_create(
+            product, created = Product.objects.update_or_create(
                 stripe_id=stripe_product.id,
                 defaults={
                     'name': stripe_product.name,
@@ -36,7 +36,7 @@ class Command(BaseCommand):
                     interval = stripe_price.recurring.interval
                     interval_count = stripe_price.recurring.interval_count
                     if interval == 'month' and interval_count == 1:
-                        billing_cycle = 'monthly'
+                        billing_cycle = 'month'
                     elif interval == 'year' and interval_count == 1:
                         billing_cycle = 'annual'
                     else:
@@ -45,7 +45,7 @@ class Command(BaseCommand):
                     billing_cycle = 'one_time'
 
                 # Crear o actualizar precio en base de datos
-                StripePrice.objects.update_or_create(
+                Plan.objects.update_or_create(
                     stripe_id=stripe_price.id,
                     defaults={
                         'product': product,

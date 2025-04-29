@@ -1,11 +1,11 @@
 from rest_framework import serializers
-from openedx_sabelity_backend.models import StripeProduct
+from openedx_sabelity_backend.models import Product
 
 
 class ProductSerializer(serializers.ModelSerializer):
 
     class Meta:
-        model = StripeProduct
+        model = Product
         fields = "__all__"
 
     def to_representation(self, instance):

@@ -2,7 +2,7 @@ from typing import Dict, Any, Optional
 from django.contrib.auth import get_user_model
 import stripe
 
-from openedx_sabelity_backend.models import StripeProduct, StripePrice
+from openedx_sabelity_backend.models import Product, Plan
 from openedx_sabelity_backend.stripe.api_caller import BaseStripeService
 from openedx_sabelity_backend.stripe.services.customer import CustomerService
 
@@ -120,14 +120,14 @@ class CheckoutSessionService(BaseStripeService):
         plan_type: str,
         success_url: str,
         cancel_url: str,
-        billing_cycle: str = 'monthly'
+        billing_cycle: str = 'month'
     ) -> Dict[str, Any]:
         """
         Create a checkout session for a specific course subscription plan.
 
         Handles plan-specific checkout creation with dynamic configuration:
         - Retrieves plan details from Django settings
-        - Supports multiple billing cycles (monthly/annual)
+        - Supports multiple billing cycles (month/annual)
         - Provides comprehensive plan information
 
         Args:
@@ -137,7 +137,7 @@ class CheckoutSessionService(BaseStripeService):
             success_url (str): Redirect URL after successful checkout
             cancel_url (str): Redirect URL if checkout is canceled
             billing_cycle (str, optional): Billing frequency.
-                Defaults to 'monthly'.
+                Defaults to 'month'.
 
         Returns:
             Dict[str, Any]: Detailed checkout session information including:
@@ -159,7 +159,7 @@ class CheckoutSessionService(BaseStripeService):
         """
 
         try:
-            product = StripeProduct.objects.get(stripe_id=plan_type, active=True)
+            product = Product.objects.get(stripe_id=plan_type, active=True)
             price = product.prices.get(billing_cycle=billing_cycle, active=True)
 
             metadata = {
@@ -184,9 +184,9 @@ class CheckoutSessionService(BaseStripeService):
                 'courses_count': product.courses_count
             }
 
-        except StripeProduct.DoesNotExist:
+        except Product.DoesNotExist:
             raise ValueError(f"Invalid or inactive plan: {plan_type}")
-        except StripePrice.DoesNotExist:
+        except Plan.DoesNotExist:
             raise ValueError(f"Invalid or inactive billing cycle: {billing_cycle} for the plan {plan_type}")
         except Exception as e:
             raise ValueError(f"Error creating checkout session: {str(e)}")

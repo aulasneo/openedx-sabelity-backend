@@ -50,7 +50,7 @@ def custom_admin_notification_handler(sender, **kwargs):
         )
         transaction.on_commit(lambda: update_course_creator_status(user, 'granted'))
 
-        Organization.get_or_create(name=user.username, short_name=user.username)
+        Organization.objects.get_or_create(name=user.username, short_name=user.username)
 
         if created:
             logger.info(f"Created new StripeCustomer record for {user.email} with ID: {customer['id']}")
