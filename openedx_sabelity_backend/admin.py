@@ -22,7 +22,7 @@ class StripeCustomerAdmin(admin.ModelAdmin):
 
 @admin.register(UserSubscription)
 class UserSubscriptionAdmin(admin.ModelAdmin):
-    list_display = ('get_username', 'plan', 'status', 'stripe_subscription_id', 'created_at', 'used_courses',
+    list_display = ('get_username', 'plan', 'status', 'stripe_subscription_id', 'created_at',
                     'available_courses_display')
     list_filter = ('status', 'created_at')
     search_fields = ('customer__user__username', 'customer__user__email', 'stripe_subscription_id')

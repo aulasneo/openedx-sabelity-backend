@@ -78,7 +78,6 @@ class SubscriptionCreatedHandler(WebhookEventHandler):
                 status=subscription.get("status"),
                 plan=price_instance,
             )
-
             logger.info(f"Subscription {subscription.get('id')} processed successfully for user {user_id}")
             return True
 
@@ -174,7 +173,7 @@ class SubscriptionDeletedHandler(WebhookEventHandler):
         """
         try:
             subscription_id = subscription.get("id")
-
+            status = subscription.get("status")
             # Mark subscription as canceled in database
             user_subscription = UserSubscription.objects.filter(
                 stripe_subscription_id=subscription_id
@@ -185,26 +184,27 @@ class SubscriptionDeletedHandler(WebhookEventHandler):
                 return False
 
             # Save current course count before updating
-            old_courses_count = user_subscription.courses_count
+            old_courses_count = user_subscription.get_courses_count()
 
             # Update status and save cancellation date
             user_subscription.status = "canceled"
-            user_subscription.canceled_at = subscription.get("canceled_at")
+            user_subscription.canceled_at = datetime.fromtimestamp(subscription.get("canceled_at"))
             user_subscription.save()
 
             # Manage course inventory for canceled subscription
-            inventory_service = CourseInventoryFactory()
-            success, message = inventory_service.manage_courses_on_subscription_change(
-                str(user_subscription.id),
-                old_courses_count,
-                0  # New course count is zero since subscription is canceled
-            )
+            # TODO: What happens with course when subscription or item is cancenlled
+            # inventory_service = CourseInventoryFactory()
+            # success, message = inventory_service.manage_courses_on_subscription_change(
+            #     str(user_subscription.id),
+            #     old_courses_count,
+            #     0  # New course count is zero since subscription is canceled
+            # )
 
-            if not success:
-                logger.warning(
-                    f"Issue managing course inventory for canceled subscription {subscription_id}: {message}")
-            else:
-                logger.info(f"Course inventory updated for canceled subscription. {message}")
+            # if not success:
+            #     logger.warning(
+            #         f"Issue managing course inventory for canceled subscription {subscription_id}: {message}")
+            # else:
+            #     logger.info(f"Course inventory updated for canceled subscription. {message}")
 
             logger.info(f"Subscription {subscription_id} marked as canceled")
             return True

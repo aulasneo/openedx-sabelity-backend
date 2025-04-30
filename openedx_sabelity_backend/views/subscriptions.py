@@ -13,13 +13,12 @@ from openedx_sabelity_backend.models import Product, UserSubscription
 from openedx_sabelity_backend.serializers.products import ProductSerializer
 from openedx_sabelity_backend.stripe.services.checkout import CheckoutSessionService
 
-# TODO: Quitar el permiso metodo y datos hard codeados
 
 class SubscriptionViewSet(viewsets.ViewSet):
     """
     ViewSet for managing subscriptions and purchase processes
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -39,7 +38,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
         Returns:
             Response with checkout session details or error
         """
-        plan_type = request.data.get('plan_type', 'prod_SAlhJ3R2HsYiHP')
+        plan_type = request.data.get('plan_type', 'prod_SAllwjaBSTxkmI')
         billing_cycle = request.data.get('billing_cycle', 'month')
 
         if not plan_type:

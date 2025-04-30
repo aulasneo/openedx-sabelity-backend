@@ -33,18 +33,19 @@ class CourseInventoryFactory:
             int: Number of available course slots
         """
         try:
+
             # Get all active subscriptions for the user
             active_subscriptions = UserSubscription.objects.filter(
-                user_id=user_id,
+                customer__user__id=user_id,
                 status__in=['active', 'trialing']
             )
 
             # Calculate total courses from all subscriptions
-            total_courses = sum(sub.courses_count for sub in active_subscriptions)
+            total_courses = sum(sub.get_courses_count() for sub in active_subscriptions)
 
             # Count already assigned courses
             assigned_courses_count = CustomerCourse.objects.filter(
-                user_id=user_id
+                customer__user__id=user_id
             ).count()
 
             # Available = Total - Assigned
@@ -59,7 +60,7 @@ class CourseInventoryFactory:
 
         except Exception as e:
             logger.error(f"Error calculating available courses for user {user_id}: {str(e)}")
-            return 0
+            raise e
 
     def get_subscription_inventory(self, user_id: int) -> Dict[str, Any]:
         """
@@ -81,15 +82,15 @@ class CourseInventoryFactory:
 
             # Get all active subscriptions
             subscriptions = UserSubscription.objects.filter(
-                user=user,
+                customer__user=user,
                 status__in=['active', 'trialing']
             )
 
             # Get assigned courses
-            assigned_courses = CustomerCourse.objects.filter(user=user)
+            assigned_courses = CustomerCourse.objects.filter(customer__user=user)
 
             # Calculate totals
-            total_courses = sum(sub.courses_count for sub in subscriptions)
+            total_courses = sum(sub.get_courses_count() for sub in subscriptions)
             assigned_count = assigned_courses.count()
             available_courses = max(0, total_courses - assigned_count)
 
@@ -99,7 +100,7 @@ class CourseInventoryFactory:
                 subscription_details.append({
                     'id': sub.id,
                     'stripe_subscription_id': sub.stripe_subscription_id,
-                    'courses_count': sub.courses_count,
+                    'courses_count': sub.get_courses_count(),
                     'status': sub.status,
                     'created_at': sub.created_at.isoformat(),
                 })
@@ -132,7 +133,7 @@ class CourseInventoryFactory:
                 'assigned_courses': [],
             }
         except Exception as e:
-            logger.error(f"Error getting subscription inventory for user {user_id}: {str(e)}")
+            logger.error(f" for user {user_id}: {str(e)}")
             return {
                 'error': str(e),
                 'total_courses': 0,
