@@ -38,13 +38,13 @@ def stripe_webhook_view(request):
 
         logger.info(f"Webhook recibido: {event_type}")
 
-        success = webhook_router.route_event(event_type, event_data)
-
-        if success:
+        status = webhook_router.route_event(event_type, event_data)
+        print("=====> ", status)
+        if status == "success" or status == "no_handler_registered":
             return HttpResponse(status=200)
         else:
             logger.error(f"Error processing event {event_type}")
-            return HttpResponse(status=200)
+            return HttpResponse(status=500)
 
     except stripe.error.SignatureVerificationError as e:
         logger.error(f"Signature verification error: {str(e)}")

@@ -91,11 +91,16 @@ class SubscriptionUpdatedHandler(WebhookEventHandler):
     Handler for 'customer.subscription.updated' webhook events.
 
     This handler manages updates to existing Stripe subscriptions by:
-    1. Retrieving the specific subscription
+    1. Retrieving the specific subscription with retry mechanism
     2. Updating the subscription status in the local database
     3. Handling changes in subscription plan and course count
     4. Logging the update process for tracking
     """
+
+    # Maximum number of retries
+    MAX_RETRIES = 10
+    # Time between retries (in seconds)
+    RETRY_DELAY = 0.01
 
     @property
     def event_types(self) -> List[str]:
@@ -103,7 +108,7 @@ class SubscriptionUpdatedHandler(WebhookEventHandler):
 
     def handle(self, subscription: Dict[str, Any]) -> bool:
         """
-        Process a subscription update event.
+        Process a subscription update event with retry mechanism.
 
         Args:
             subscription (Dict[str, Any]): Stripe webhook event data containing
@@ -118,15 +123,27 @@ class SubscriptionUpdatedHandler(WebhookEventHandler):
             subscription_id = subscription.get("id")
             status = subscription.get("status")
 
-            user_subscription = UserSubscription.objects.filter(
-                stripe_subscription_id=subscription_id
-            ).first()
+            user_subscription = None
+            retries = 0
+
+            while retries < self.MAX_RETRIES:
+                user_subscription = UserSubscription.objects.filter(
+                    stripe_subscription_id=subscription_id
+                ).first()
+
+                if user_subscription:
+                    break
+
+                import time
+                time.sleep(self.RETRY_DELAY)
+                retries += 1
+                logger.info(f"Retry {retries}/{self.MAX_RETRIES} finding subscription {subscription_id}")
 
             if not user_subscription:
-                logger.error(f"Subscription {subscription_id} not found in database")
+                logger.error(f"Subscription {subscription_id} not found in database after {self.MAX_RETRIES} retries")
                 return False
 
-            # Save the previous course count before updating
+            # Save the previous status before updating
             old_status = user_subscription.status
 
             # Update status
@@ -615,7 +632,7 @@ class WebhookEventRouter:
                     self._handlers[event_type] = []
                 self._handlers[event_type].append(handler)
 
-    def route_event(self, event_type: str, event_data: Dict[str, Any]) -> bool:
+    def route_event(self, event_type: str, event_data: Dict[str, Any]) -> str:
         """
         Route an incoming webhook event to its appropriate handler(s).
 
@@ -625,8 +642,7 @@ class WebhookEventRouter:
             event_data (Dict[str, Any]): Complete event data from Stripe
 
         Returns:
-            bool: True if all handlers processed the event successfully,
-                  False if any handler failed
+            str: return status event,
 
         Detailed workflow:
         - Find all handlers registered for the specific event type
@@ -638,15 +654,19 @@ class WebhookEventRouter:
 
         if not handlers:
             logger.warning(f"No handler registered for event: {event_type}")
-            return False
+            status = "no_handler_registered"
+            return status
 
-        success = True
+        status = "success"
         for handler in handlers:
             try:
                 result = handler.handle(event_data)
-                success = success and result
+                if result:
+                    status = "success"
+                else:
+                    status = "failure"
             except Exception as e:
                 logger.error(f"Error in handler {handler.__class__.__name__}: {str(e)}")
-                success = False
+                status = "failure"
 
-        return success
+        return status
