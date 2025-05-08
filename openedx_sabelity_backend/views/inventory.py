@@ -102,8 +102,8 @@ class CourseInventoryViewSet(viewsets.ViewSet):
 
         return Response(inventory)
 
-    @action(detail=False, methods=['get'])
-    def unassign(self, request, course_key_string):
+    @action(detail=True, methods=['get'], url_path="delete")
+    def delete_course(self, request, **kwargs):
         """
         Unassign a course from the current user.
 
@@ -117,14 +117,14 @@ class CourseInventoryViewSet(viewsets.ViewSet):
         from opaque_keys.edx.keys import CourseKey
         from xmodule.contentstore.django import contentstore
         from xmodule.modulestore.django import modulestore
-
+        course_key_string = kwargs.get('pk')
         try:
             course_key = CourseKey.from_string(course_key_string)
 
             course = modulestore().get_course(course_key)
             if not course:
                 return Response(
-                    {'error': f'Course not found: {course_key_string}'},
+                    {'error': f'Course not found: {kwargs.get("pk")}'},
                     status=status.HTTP_404_NOT_FOUND
                 )
 

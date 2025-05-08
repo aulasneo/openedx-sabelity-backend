@@ -16,9 +16,9 @@ router.register(r'course-subscription', SubscriptionViewSet, basename='course-su
 
 urlpatterns = [
     path(
-        'courses/<str:course_key_string>/delete/',
-        CourseDeleteView.as_view(),
-        name='course-delete'
+        '<str:course_key_string>/delete/',
+        CourseInventoryViewSet.as_view({'get': 'delete_course'}),
+        name='delete_course'
     ),
     path(
         '<str:subscription_id>/get_user_subscription/',
