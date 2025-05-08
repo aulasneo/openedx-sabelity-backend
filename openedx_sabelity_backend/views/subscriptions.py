@@ -26,7 +26,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
         super().__init__(*args, **kwargs)
         self.checkout_service = CheckoutSessionService()
 
-    @action(detail=False, methods=['post'])
+    @action(detail=False, methods=['get'])
     def create_checkout(self, request):
         """
         Creates a checkout session for a subscription
@@ -40,7 +40,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
         Returns:
             Response with checkout session details or error
         """
-        plan_type = request.data.get('plan_type')
+        plan_type = request.data.get('plan_type', "prod_SAlhJ3R2HsYiHP")
         billing_cycle = request.data.get('billing_cycle', 'month')
 
         if not plan_type:
@@ -96,13 +96,14 @@ class SubscriptionViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
     def success(self, request):
         """
-        Vista que maneja la redirección después de un pago exitoso de Stripe.
+        View that handles the redirection after a successful Stripe payment.
 
-        Esta vista:
-        1. Recupera el session_id de la URL
-        2. Verifica el estado de la transacción con Stripe
-        3. Comprueba si el webhook ya ha activado la suscripción
-        4. Renderiza el template con la información relevante
+        This view:
+        1. Retrieves the session_id from the URL
+        2. Verifies the transaction status with Stripe
+        3. Checks if the webhook has already activated the subscription
+        4. Gets additional subscription details if available
+        5. Renders the template with the relevant information
         """
         session_id = request.GET.get('session_id')
 
@@ -111,17 +112,72 @@ class SubscriptionViewSet(viewsets.ViewSet):
             return redirect('subscription_plans')
 
         try:
+            # 1. Get checkout session details
             session = self.checkout_service.retrieve_session(session_id)
             subscription_id = session.get('subscription')
 
-            subscription_activated = False
-            if subscription_id:
-                subscription_activated = UserSubscription.objects.filter(
-                    customer__user=request.user,
-                    stripe_subscription_id=subscription_id,
-                    status="active"
-                ).exists()
+            # Initialize variables for subscription details
+            subscription_status = None
+            current_period_end = None
+            plan_details = []
 
+            # 2. If there's a subscription ID, get additional details
+            if subscription_id:
+
+                # Get complete subscription details from Stripe
+                try:
+                    # Initialize subscription service if it doesn't exist
+                    if not hasattr(self, 'subscription_service'):
+                        self.subscription_service = SubscriptionService()
+
+                    # Get subscription details
+                    subscription_details = self.subscription_service.retrieve_subscription(subscription_id)
+
+                    # Extract additional useful information
+                    if subscription_details:
+                        # Get status using safe access (attribute or dictionary)
+                        if hasattr(subscription_details, 'status'):
+                            subscription_status = subscription_details.status
+                        elif isinstance(subscription_details, dict):
+                            subscription_status = subscription_details.get('status')
+
+                        # Get current period end date
+                        if hasattr(subscription_details, 'current_period_end'):
+                            current_period_end = datetime.fromtimestamp(subscription_details.current_period_end)
+                        elif isinstance(subscription_details, dict) and 'current_period_end' in subscription_details:
+                            current_period_end = datetime.fromtimestamp(subscription_details['current_period_end'])
+
+                        # Get plan details (to show more information)
+                        try:
+                            if hasattr(subscription_details, 'items') and hasattr(subscription_details.items, 'data'):
+                                items = subscription_details.items.data
+                            elif isinstance(subscription_details, dict) and 'items' in subscription_details:
+                                items = subscription_details['items']['data']
+                            else:
+                                items = []
+
+                            # Process each plan item
+                            for item in items:
+                                # Extract product ID safely
+                                product_id = None
+                                if hasattr(item, 'price') and hasattr(item.price, 'product'):
+                                    product_id = item.price.product
+                                elif isinstance(item, dict) and 'price' in item:
+                                    product_id = item['price'].get('product') if hasattr(item['price'], 'get') else \
+                                    item['price']['product']
+
+                                if product_id:
+                                    plan_details.append({
+                                        'product_id': product_id
+                                    })
+                        except Exception as e:
+                            logger.warning(f"Could not get plan details: {str(e)}")
+                except Exception as e:
+                    logger.warning(f"Could not get additional subscription details: {str(e)}")
+            else:
+                subscription_activated = False
+
+            # 3. Get plan information from session metadata
             metadata = session.get('metadata', {})
             plan_type = metadata.get('plan_type', '')
             courses_count = metadata.get('courses_count', '0')
@@ -133,13 +189,15 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 logger.warning(f"The product does not exist {plan_type}")
                 return redirect('subscription_plans')
 
+            # 4. Prepare context with all collected information
             context = {
                 'session_id': session_id,
                 'subscription_id': subscription_id,
+                'current_period_end': current_period_end,
                 'plan_type': plan_type,
                 'plan_name': plan_name,
                 'courses_count': courses_count,
-                'subscription_activated': subscription_activated,
+                'subscription_activated': subscription_status,
                 'payment_status': session.get('payment_status'),
                 'customer_email': session.get('customer_details', {}).get('email', request.user.email),
                 'timestamp': datetime.now(),
@@ -148,7 +206,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
             return render(request, 'openedx_sabelity_backend/success_subscription.html', context)
 
         except Exception as e:
-            logger.error(f"Error al procesar la página de éxito para la sesión {session_id}: {str(e)}")
+            logger.error(f"Error processing success page for session {session_id}: {str(e)}")
             messages.error(request,
                            "Ocurrió un error al verificar tu pago. Si tu pago fue exitoso, tu suscripción se activará pronto.")
             return redirect('subscription_plans')
@@ -194,7 +252,106 @@ class SubscriptionViewSet(viewsets.ViewSet):
             })
 
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
-    def get_user_subscription(self, request):
+    def list_subscriptions(self, request):
+        """
+        List all subscriptions associated with the authenticated user.
+
+        This endpoint:
+        1. Retrieves the user's Stripe customer
+        2. Fetches all subscriptions associated with the customer
+        3. Returns a simplified version of each subscription
+
+        Returns:
+            Response with a list of subscriptions containing basic information:
+            - Subscription ID
+            - Status
+            - Plan name
+            - Amount
+            - Current period dates
+        """
+        try:
+            # Initialize subscription service
+            subscription_service = SubscriptionService()
+
+            # Get customer for current user
+            customer_id = request.user.stripe_customer.stripe_customer_id
+
+            # Get all subscriptions for this customer (active, past, and canceled)
+            subscriptions = subscription_service.list_customer_subscriptions(
+                customer_id=customer_id,
+                limit=10  # Increased limit to get more subscriptions
+            )
+
+            # Check if there are any subscriptions
+            if not subscriptions.data:
+                return Response(
+                    {'detail': 'No subscriptions found for this user'},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            # Format response data with simplified subscription information
+            subscription_list = []
+            for sub in subscriptions.data:
+                # Get basic information for this subscription
+                try:
+                    # Extract plan information (first item only for brevity)
+                    plan_info = {}
+                    if hasattr(sub, 'items') and hasattr(sub.items, 'data') and sub.items.data:
+                        item = sub.items.data[0]
+                        if hasattr(item, 'price'):
+                            plan_info = {
+                                'price_id': item.price.id,
+                                'amount': item.price.unit_amount / 100 if hasattr(item.price, 'unit_amount') else 0,
+                                'currency': item.price.currency if hasattr(item.price, 'currency') else 'usd',
+                                'interval': item.price.recurring.interval if hasattr(item.price,
+                                                                                     'recurring') else 'month',
+                            }
+
+                            # Try to get product name if available
+                            if hasattr(item.price, 'product'):
+                                try:
+                                    product = Product.objects.get(stripe_id=item.price.product)
+                                    plan_info['name'] = product.name
+                                except Product.DoesNotExist:
+                                    plan_info['name'] = 'Unknown Plan'
+
+                    # Create simplified subscription object
+                    subscription_data = {
+                        'id': sub.id,
+                        'status': sub.status,
+                        'created': datetime.fromtimestamp(sub.created),
+                        'current_period_start': datetime.fromtimestamp(sub.current_period_start),
+                        'current_period_end': datetime.fromtimestamp(sub.current_period_end),
+                        'cancel_at_period_end': sub.cancel_at_period_end,
+                        'plan': plan_info
+                    }
+
+                    subscription_list.append(subscription_data)
+                except Exception as e:
+                    logger.warning(f"Error processing subscription {sub.id}: {str(e)}")
+                    # Add minimal info if we can't process completely
+                    subscription_list.append({
+                        'id': sub.id,
+                        'status': sub.status if hasattr(sub, 'status') else 'unknown',
+                        'created': datetime.fromtimestamp(sub.created) if hasattr(sub, 'created') else None
+                    })
+
+            return Response(subscription_list)
+
+        except StripeCustomer.DoesNotExist:
+            return Response(
+                {'detail': 'No Stripe customer found for this user'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except Exception as e:
+            logger.error(f"Error listing user subscriptions: {str(e)}")
+            return Response(
+                {'error': 'Failed to retrieve subscription list'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])
+    def get_user_subscription(self, request, **kwargs):
         """
         Retrieve the active subscription details for the authenticated user.
 
@@ -218,25 +375,8 @@ class SubscriptionViewSet(viewsets.ViewSet):
             subscription_service = SubscriptionService()
 
             # Get customer for current user
-            customer_id = StripeCustomer.objects.get(user=request.user).stripe_customer_id
-
-            # Get active subscriptions for this customer
-            subscriptions = subscription_service.list_customer_subscriptions(
-                customer_id=customer_id,
-                status='active',
-                limit=1  # Assuming one active subscription per user
-            )
-
-            # Check if there are any active subscriptions
-            if not subscriptions.data:
-                return Response(
-                    {'detail': 'No active subscription found for this user'},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-
-            # Get the subscription details
-            subscription = subscriptions.data[0]
-            subscription_id = subscription.id
+            customer_id = request.user.stripe_customer.stripe_customer_id
+            subscription_id = kwargs.get('pk')
 
             # Get more detailed information about the subscription
             subscription_details = subscription_service.retrieve_subscription(subscription_id)

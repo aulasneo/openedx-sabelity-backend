@@ -20,6 +20,12 @@ urlpatterns = [
         CourseDeleteView.as_view(),
         name='course-delete'
     ),
+    path(
+        '<str:subscription_id>/get_user_subscription/',
+        SubscriptionViewSet.as_view({'get': 'get_user_subscription'}),
+        name='get_user_subscription'
+    ),
+
     path('webhook/', stripe_webhook_view, name='webhook'),
     path('', include(router.urls)),
 
