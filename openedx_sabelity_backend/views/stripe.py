@@ -39,7 +39,6 @@ def stripe_webhook_view(request):
         logger.info(f"Webhook recibido: {event_type}")
 
         status = webhook_router.route_event(event_type, event_data)
-        print("=====> ", status)
         if status == "success" or status == "no_handler_registered":
             return HttpResponse(status=200)
         else:

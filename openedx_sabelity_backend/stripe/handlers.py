@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 
 from openedx_sabelity_backend.base_interfaces import WebhookEventHandler
 from openedx_sabelity_backend.models import PaymentRecord, UserSubscription, StripeCustomer, Plan, Product
-from openedx_sabelity_backend.utils import CourseInventoryFactory, extract_subscription_id
+from openedx_sabelity_backend.utils import extract_subscription_id
 
 logger = logging.getLogger(__name__)
 
