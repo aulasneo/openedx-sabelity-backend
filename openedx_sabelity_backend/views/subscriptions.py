@@ -26,7 +26,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
         super().__init__(*args, **kwargs)
         self.checkout_service = CheckoutSessionService()
 
-    @action(detail=False, methods=['get'])
+    @action(detail=False, methods=['post'])
     def create_checkout(self, request):
         """
         Creates a checkout session for a subscription
@@ -96,14 +96,14 @@ class SubscriptionViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
     def success(self, request):
         """
-        View that handles the redirection after a successful Stripe payment.
+        View that handles the redirection after a successful Stripe payment with multiple products.
 
         This view:
         1. Retrieves the session_id from the URL
         2. Verifies the transaction status with Stripe
-        3. Checks if the webhook has already activated the subscription
-        4. Gets additional subscription details if available
-        5. Renders the template with the relevant information
+        3. Gets detailed information about all products in the subscription
+        4. Calculates total access and benefits
+        5. Renders the template with the subscription details
         """
         session_id = request.GET.get('session_id')
 
@@ -120,11 +120,10 @@ class SubscriptionViewSet(viewsets.ViewSet):
             subscription_status = None
             current_period_end = None
             plan_details = []
+            total_courses_count = 0
 
-            # 2. If there's a subscription ID, get additional details
+            # 2. Get subscription details if available
             if subscription_id:
-
-                # Get complete subscription details from Stripe
                 try:
                     # Initialize subscription service if it doesn't exist
                     if not hasattr(self, 'subscription_service'):
@@ -133,71 +132,87 @@ class SubscriptionViewSet(viewsets.ViewSet):
                     # Get subscription details
                     subscription_details = self.subscription_service.retrieve_subscription(subscription_id)
 
-                    # Extract additional useful information
+                    # Extract basic subscription information
                     if subscription_details:
-                        # Get status using safe access (attribute or dictionary)
-                        if hasattr(subscription_details, 'status'):
-                            subscription_status = subscription_details.status
-                        elif isinstance(subscription_details, dict):
+                        # Get status
+                        subscription_status = getattr(subscription_details, 'status', None)
+                        if not subscription_status and isinstance(subscription_details, dict):
                             subscription_status = subscription_details.get('status')
 
-                        # Get current period end date
+                        # Get billing period end date
+                        period_end_timestamp = None
                         if hasattr(subscription_details, 'current_period_end'):
-                            current_period_end = datetime.fromtimestamp(subscription_details.current_period_end)
+                            period_end_timestamp = subscription_details.current_period_end
                         elif isinstance(subscription_details, dict) and 'current_period_end' in subscription_details:
-                            current_period_end = datetime.fromtimestamp(subscription_details['current_period_end'])
+                            period_end_timestamp = subscription_details['current_period_end']
 
-                        # Get plan details (to show more information)
-                        try:
-                            if hasattr(subscription_details, 'items') and hasattr(subscription_details.items, 'data'):
-                                items = subscription_details.items.data
-                            elif isinstance(subscription_details, dict) and 'items' in subscription_details:
-                                items = subscription_details['items']['data']
-                            else:
-                                items = []
+                        if period_end_timestamp:
+                            current_period_end = datetime.fromtimestamp(period_end_timestamp)
 
-                            # Process each plan item
-                            for item in items:
-                                # Extract product ID safely
-                                product_id = None
-                                if hasattr(item, 'price') and hasattr(item.price, 'product'):
-                                    product_id = item.price.product
-                                elif isinstance(item, dict) and 'price' in item:
-                                    product_id = item['price'].get('product') if hasattr(item['price'], 'get') else \
-                                    item['price']['product']
+                        # Process all items in the subscription
+                        items = []
+                        if hasattr(subscription_details, 'items') and hasattr(subscription_details.items, 'data'):
+                            items = subscription_details.items.data
+                        elif isinstance(subscription_details, dict) and 'items' in subscription_details:
+                            items = subscription_details['items']['data']
 
-                                if product_id:
+                        for item in items:
+                            # Extract product ID and quantity
+                            product_id = None
+                            quantity = 1
+                            breakpoint()
+                            if hasattr(item, 'price') and hasattr(item.price, 'product'):
+                                product_id = item.price.product
+                                quantity = getattr(item, 'quantity', 1)
+                            elif isinstance(item, dict) and 'price' in item:
+                                if hasattr(item['price'], 'get'):
+                                    product_id = item['price'].get('product')
+                                else:
+                                    product_id = item['price']['product']
+                                quantity = item.get('quantity', 1)
+
+                            if product_id:
+                                try:
+                                    # Get product details from database
+                                    breakpoint()
+                                    product = Product.objects.get(stripe_id=product_id)
+                                    product.prices.get(billing_cycle=item['plan']['interval'])
+                                    # Calculate courses for this item
+                                    item_courses = product.courses_count * quantity
+                                    total_courses_count += item_courses
+
+                                    # Add to plan details
                                     plan_details.append({
-                                        'product_id': product_id
+                                        'product_id': product_id,
+                                        'name': product.name,
+                                        'description': product.description,
+                                        'quantity': quantity,
+                                        'courses_count': item_courses,
+                                        # 'unit_price': product.get_price_display()
                                     })
-                        except Exception as e:
-                            logger.warning(f"Could not get plan details: {str(e)}")
+                                except Product.DoesNotExist:
+                                    plan_details.append({
+                                        'product_id': product_id,
+                                        'name': 'Producto no encontrado',
+                                        'quantity': quantity
+                                    })
+
                 except Exception as e:
-                    logger.warning(f"Could not get additional subscription details: {str(e)}")
+                    logger.warning(f"Error getting subscription details: {str(e)}")
             else:
-                subscription_activated = False
+                logger.warning(f"No subscription ID found in session {session_id}")
+                subscription_status = "pending"
 
-            # 3. Get plan information from session metadata
-            metadata = session.get('metadata', {})
-            plan_type = metadata.get('plan_type', '')
-            courses_count = metadata.get('courses_count', '0')
 
-            try:
-                product = Product.objects.get(stripe_id=plan_type)
-                plan_name = product.name
-            except Product.DoesNotExist:
-                logger.warning(f"The product does not exist {plan_type}")
-                return redirect('subscription_plans')
-
-            # 4. Prepare context with all collected information
+            # Prepare context for template
             context = {
                 'session_id': session_id,
                 'subscription_id': subscription_id,
                 'current_period_end': current_period_end,
-                'plan_type': plan_type,
-                'plan_name': plan_name,
-                'courses_count': courses_count,
-                'subscription_activated': subscription_status,
+                'products': plan_details,
+                'products_count': len(plan_details),
+                'total_courses_count': total_courses_count,
+                'subscription_status': subscription_status,
                 'payment_status': session.get('payment_status'),
                 'customer_email': session.get('customer_details', {}).get('email', request.user.email),
                 'timestamp': datetime.now(),
@@ -353,22 +368,22 @@ class SubscriptionViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])
     def get_user_subscription(self, request, **kwargs):
         """
-        Retrieve the active subscription details for the authenticated user.
+        Retrieve the detailed subscription information for the authenticated user.
 
         This endpoint:
         1. Retrieves the user's Stripe customer
-        2. Fetches active subscriptions associated with the customer
-        3. Returns detailed subscription information including payment history
+        2. Fetches the specified subscription with all its products
+        3. Returns comprehensive subscription information including all products,
+           payment method, and payment history
 
         Returns:
             Response with subscription details including:
-            - Subscription ID
-            - Status
+            - Subscription ID and status
             - Current period dates
-            - Plan details
+            - All products in the subscription
             - Payment method
             - Payment history
-            - Next invoice amount
+            - Total courses count
         """
         try:
             # Initialize subscription service
@@ -376,85 +391,190 @@ class SubscriptionViewSet(viewsets.ViewSet):
 
             # Get customer for current user
             customer_id = request.user.stripe_customer.stripe_customer_id
-            subscription_id = kwargs.get('pk')
 
-            # Get more detailed information about the subscription
+            # Get and validate subscription_id
+            subscription_id = kwargs.get('pk')
+            if not subscription_id:
+                return Response(
+                    {'error': 'Subscription ID is required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Get detailed information about the subscription
             subscription_details = subscription_service.retrieve_subscription(subscription_id)
 
-            # Get plan information
-            items = subscription_details['items']['data']
+            # Get subscription items/products
+            items = []
+            if hasattr(subscription_details, 'items') and hasattr(subscription_details.items, 'data'):
+                items = subscription_details.items.data
+            elif isinstance(subscription_details, dict) and 'items' in subscription_details:
+                items = subscription_details['items']['data']
 
-            plan_details = []
+            # Process each product in the subscription
+            products = []
+            total_courses_count = 0
+            total_amount = 0
+
             for item in items:
                 try:
-                    product = Product.objects.get(stripe_id=item.price.product)
-                    plan_detail = {
-                        'id': item.id,
-                        'product_id': item.price.product,
-                        'price_id': item.price.id,
-                        'name': product.name,
-                        'description': product.description,
-                        'courses_count': product.courses_count,
-                        'amount': item.price.unit_amount / 100,  # Convert from cents
-                        'currency': item.price.currency,
-                        'interval': item.price.recurring.interval,
-                        'quantity': item.quantity
-                    }
-                    plan_details.append(plan_detail)
-                except Product.DoesNotExist:
-                    # If product not in our database, use data from Stripe
-                    plan_detail = {
-                        'id': item.id,
-                        'product_id': item.price.product,
-                        'price_id': item.price.id,
-                        'name': 'Unknown Plan',
-                        'amount': item.price.unit_amount / 100,  # Convert from cents
-                        'currency': item.price.currency,
-                        'interval': item.price.recurring.interval,
-                        'quantity': item.quantity
-                    }
-                    plan_details.append(plan_detail)
+                    # Extract product and price info safely
+                    product_id = None
+                    price_id = None
+                    quantity = 1
+                    amount = 0
+                    currency = "USD"
+                    interval = "month"
+
+                    # Handle both object and dictionary access patterns
+                    if hasattr(item, 'price'):
+                        if hasattr(item.price, 'product'):
+                            product_id = item.price.product
+                        if hasattr(item.price, 'id'):
+                            price_id = item.price.id
+                        if hasattr(item.price, 'unit_amount'):
+                            amount = item.price.unit_amount / 100  # Convert from cents
+                        if hasattr(item.price, 'currency'):
+                            currency = item.price.currency
+                        if hasattr(item.price, 'recurring') and hasattr(item.price.recurring, 'interval'):
+                            interval = item.price.recurring.interval
+                        if hasattr(item, 'quantity'):
+                            quantity = item.quantity
+                    elif isinstance(item, dict) and 'price' in item:
+                        price = item['price']
+                        product_id = price.get('product') if hasattr(price, 'get') else price['product']
+                        price_id = price.get('id') if hasattr(price, 'get') else price['id']
+                        if 'unit_amount' in price:
+                            amount = price['unit_amount'] / 100
+                        if 'currency' in price:
+                            currency = price['currency']
+                        if 'recurring' in price and 'interval' in price['recurring']:
+                            interval = price['recurring']['interval']
+                        quantity = item.get('quantity', 1)
+
+                    # Calculate line item amount
+                    line_amount = amount * quantity
+                    total_amount += line_amount
+
+                    # Try to get product details from database
+                    if product_id:
+                        try:
+                            product = Product.objects.get(stripe_id=product_id)
+
+                            # Calculate courses for this product
+                            courses_count = product.courses_count * quantity
+                            total_courses_count += courses_count
+
+                            product_data = {
+                                'id': getattr(item, 'id', None) or item.get('id'),
+                                'product_id': product_id,
+                                'price_id': price_id,
+                                'name': product.name,
+                                'description': product.description,
+                                'courses_count': courses_count,
+                                'amount': amount,
+                                'line_amount': line_amount,
+                                'currency': currency,
+                                'interval': interval,
+                                'quantity': quantity
+                            }
+                            products.append(product_data)
+                        except Product.DoesNotExist:
+                            # If product not in our database, use basic data from Stripe
+                            product_data = {
+                                'id': getattr(item, 'id', None) or item.get('id'),
+                                'product_id': product_id,
+                                'price_id': price_id,
+                                'name': 'Unknown Product',
+                                'amount': amount,
+                                'line_amount': line_amount,
+                                'currency': currency,
+                                'interval': interval,
+                                'quantity': quantity
+                            }
+                            products.append(product_data)
+                except Exception as e:
+                    logger.warning(f"Error processing subscription item: {str(e)}")
+
+            # Get subscription status and dates
+            subscription_status = getattr(subscription_details, 'status', None)
+            if not subscription_status and isinstance(subscription_details, dict):
+                subscription_status = subscription_details.get('status')
+
+            cancel_at_period_end = getattr(subscription_details, 'cancel_at_period_end', False)
+            if not isinstance(cancel_at_period_end, bool) and isinstance(subscription_details, dict):
+                cancel_at_period_end = subscription_details.get('cancel_at_period_end', False)
+
+            # Get period dates
+            period_start = None
+            period_end = None
+
+            if hasattr(subscription_details, 'current_period_start'):
+                period_start = subscription_details.current_period_start
+            elif isinstance(subscription_details, dict) and 'current_period_start' in subscription_details:
+                period_start = subscription_details['current_period_start']
+
+            if hasattr(subscription_details, 'current_period_end'):
+                period_end = subscription_details.current_period_end
+            elif isinstance(subscription_details, dict) and 'current_period_end' in subscription_details:
+                period_end = subscription_details['current_period_end']
 
             # Format response data
             response_data = {
                 'id': subscription_id,
-                'status': subscription_details.status,
-                'current_period_start': datetime.fromtimestamp(subscription_details.current_period_start),
-                'current_period_end': datetime.fromtimestamp(subscription_details.current_period_end),
-                'cancel_at_period_end': subscription_details.cancel_at_period_end,
-                'plans': plan_details,
+                'status': subscription_status,
+                'current_period_start': datetime.fromtimestamp(period_start) if period_start else None,
+                'current_period_end': datetime.fromtimestamp(period_end) if period_end else None,
+                'cancel_at_period_end': cancel_at_period_end,
+                'products': products,
+                'total_courses_count': total_courses_count,
+                'total_amount': total_amount,
+                'currency': products[0]['currency'] if products else 'USD'
             }
 
-            # Add additional information if available
-            if hasattr(subscription_details, 'default_payment_method') and subscription_details.default_payment_method:
-                # Get payment method details
+            # Add payment method information if available
+            payment_method_id = None
+            if hasattr(subscription_details, 'default_payment_method'):
+                payment_method_id = subscription_details.default_payment_method
+            elif isinstance(subscription_details, dict) and 'default_payment_method' in subscription_details:
+                payment_method_id = subscription_details['default_payment_method']
+
+            if payment_method_id:
                 try:
-                    payment_method = stripe.PaymentMethod.retrieve(subscription_details.default_payment_method)
-                    response_data['payment_method'] = {
-                        'id': payment_method.id,
-                        'type': payment_method.type,
-                        'card': {
+                    payment_method = stripe.PaymentMethod.retrieve(payment_method_id)
+
+                    # Extract payment method details
+                    card_data = None
+                    if payment_method.type == 'card' and hasattr(payment_method, 'card'):
+                        card_data = {
                             'brand': payment_method.card.brand,
                             'last4': payment_method.card.last4,
                             'exp_month': payment_method.card.exp_month,
                             'exp_year': payment_method.card.exp_year,
-                        } if payment_method.type == 'card' else None
+                        }
+
+                    response_data['payment_method'] = {
+                        'id': payment_method.id,
+                        'type': payment_method.type,
+                        'card': card_data
                     }
                 except Exception as e:
                     logger.warning(f"Could not retrieve payment method: {str(e)}")
 
-            # Get payment history (invoices) for this subscription
+            # Get payment history for this subscription
             try:
                 invoices = stripe.Invoice.list(
                     customer=customer_id,
                     subscription=subscription_id,
-                    limit=100,  # Adjust as needed
-                    status='paid'  # Only get paid invoices
+                    limit=100,
+                    status='paid'
                 )
 
                 payment_history = []
                 for invoice in invoices.data:
-                    # Extract relevant payment information
+                    # Extract payment information
+                    invoice_period_start = getattr(invoice, 'period_start', None)
+                    invoice_period_end = getattr(invoice, 'period_end', None)
+
                     payment = {
                         'id': invoice.id,
                         'number': invoice.number,
@@ -462,10 +582,8 @@ class SubscriptionViewSet(viewsets.ViewSet):
                         'currency': invoice.currency,
                         'status': invoice.status,
                         'created': datetime.fromtimestamp(invoice.created),
-                        'period_start': datetime.fromtimestamp(invoice.period_start) if hasattr(invoice,
-                                                                                                'period_start') else None,
-                        'period_end': datetime.fromtimestamp(invoice.period_end) if hasattr(invoice,
-                                                                                            'period_end') else None,
+                        'period_start': datetime.fromtimestamp(invoice_period_start) if invoice_period_start else None,
+                        'period_end': datetime.fromtimestamp(invoice_period_end) if invoice_period_end else None,
                         'invoice_pdf': invoice.invoice_pdf,
                         'hosted_invoice_url': invoice.hosted_invoice_url,
                     }
@@ -478,6 +596,11 @@ class SubscriptionViewSet(viewsets.ViewSet):
 
             return Response(response_data)
 
+        except StripeCustomer.DoesNotExist:
+            return Response(
+                {'error': 'No Stripe customer found for this user'},
+                status=status.HTTP_404_NOT_FOUND
+            )
         except Exception as e:
             logger.error(f"Error retrieving user subscription: {str(e)}")
             return Response(
@@ -485,7 +608,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['delete'], permission_classes=[IsAuthenticated])
     def cancel_subscription(self, request):
         """
         Cancel the user's active subscription.
@@ -540,24 +663,6 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 cancel_at_period_end=cancel_at_period_end
             )
 
-            # Update local record if we have one
-            try:
-                user_subscription = UserSubscription.objects.get(
-                    stripe_subscription_id=subscription_id
-                )
-                if cancel_at_period_end:
-                    user_subscription.status = 'scheduled_for_cancellation'
-                else:
-                    user_subscription.status = 'canceled'
-                    user_subscription.end_date = datetime.now()
-
-                if cancellation_reason:
-                    user_subscription.cancellation_reason = cancellation_reason
-
-                user_subscription.save()
-            except UserSubscription.DoesNotExist:
-                logger.warning(f"No local subscription record found for {subscription_id}")
-
             # Return appropriate response based on cancellation type
             if cancel_at_period_end:
                 # Handle end date calculation safely whether it's an attribute or dictionary key
@@ -591,4 +696,68 @@ class SubscriptionViewSet(viewsets.ViewSet):
             return Response(
                 {'error': f'Failed to cancel subscription: {str(e)}'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['get'])
+    def create_checkout_with_multiple_items(self, request):
+        """
+        Creates a checkout session for a subscription with multiple items
+
+        Request Body:
+        {
+            "items": [
+                {
+                    "plan_type": "prod_SAlguV9FLUhaLq",
+                    "quantity": 1
+                },
+                {
+                    "plan_type": "prod_SAllwjaBSTxkmI",
+                    "quantity": 2
+                }
+            ],
+            "billing_cycle": "month" // opcional, default: "month"
+        }
+
+        Returns:
+            Response with checkout session details or error
+        """
+        items = request.data.get('items', [
+                {
+                    "plan_type": "prod_SIY2DC4Hon40s3",
+                    "quantity": 1
+                },
+                {
+                    "plan_type": "prod_SIY2ZRnWkfUGGG",
+                    "quantity": 2
+                }
+            ])
+
+        billing_cycle = request.data.get('billing_cycle', 'month')
+
+        if not items:
+            return Response(
+                {'error': 'Se requiere al menos un item'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Success and cancellation URLs
+        base_url = request.build_absolute_uri('/').rstrip('/')
+        success_url = f"{base_url}/api/v1/course-subscription/success?session_id={{CHECKOUT_SESSION_ID}}"
+        cancel_url = f"{base_url}/"
+
+        # Create the checkout session
+        try:
+            result = self.checkout_service.create_checkout_for_multiple_items(
+                user=request.user,
+                items=items,
+                success_url=success_url,
+                cancel_url=cancel_url,
+                billing_cycle=billing_cycle
+            )
+
+            return Response(result)
+        except Exception as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
             )

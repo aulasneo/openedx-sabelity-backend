@@ -1,4 +1,4 @@
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from django.contrib.auth import get_user_model
 import stripe
 
@@ -207,3 +207,79 @@ class CheckoutSessionService(BaseStripeService):
         - Validate completed purchases
         """
         return self.retrieve(session_id)
+
+    def create_checkout_for_multiple_items(
+        self,
+        user: User,
+        items: List[Dict[str, Any]],
+        success_url: str,
+        cancel_url: str,
+        billing_cycle: str = 'month'
+    ) -> Dict[str, Any]:
+        """
+        Creates a checkout session for a subscription with multiple products.
+
+        Args:
+            user (User): User initiating the subscription
+            items (List[Dict]): List of items for the subscription, each with:
+                - price_id: Price ID in Stripe
+                - quantity: Quantity (optional, default 1)
+            success_url (str): Redirect URL for successful checkout
+            cancel_url (str): Redirect URL for cancelled checkout
+            billing_cycle (str): Billing cycle (only for metadata)
+
+        Returns:
+            Dict[str, Any]: Created checkout session details
+        """
+        # Get or create Stripe customer for the user
+        customer = self.customer_service.get_or_create_customer(user)
+
+        # Prepare items for checkout
+        line_items = []
+
+        for item in items:
+            plan_type = item.get('plan_type')
+            quantity = item.get('quantity', 1)
+
+            product = Product.objects.get(stripe_id=plan_type, active=True)
+            price = product.prices.get(billing_cycle=billing_cycle, active=True)
+            price_id = price.stripe_id
+
+            if not price_id:
+                raise ValueError("Each item must have a price_id")
+
+            # Add directly to the checkout items list
+            line_items.append({
+                'price': price_id,
+                'quantity': quantity
+            })
+
+        # Prepare basic metadata
+        metadata = {
+            'user_id': str(user.id),
+            'username': user.username,
+            'items_count': str(len(items)),
+            'billing_cycle': billing_cycle
+        }
+
+        # Configure checkout session parameters
+        params = {
+            'customer': customer['id'],
+            'payment_method_types': ['card'],
+            'line_items': line_items,
+            'mode': 'subscription',
+            'success_url': success_url,
+            'cancel_url': cancel_url,
+            'client_reference_id': str(user.id),
+            'metadata': metadata
+        }
+
+        # Create and return checkout session
+        try:
+            session = self.create(**params)
+            return {
+                'checkout_url': session.url,
+                'session_id': session.id
+            }
+        except Exception as e:
+            self._handle_stripe_error(e)

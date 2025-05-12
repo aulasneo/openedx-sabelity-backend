@@ -17,7 +17,7 @@ class CourseInventoryViewSet(viewsets.ViewSet):
     - Assign courses to users
     - Unassign courses from users
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -39,7 +39,6 @@ class CourseInventoryViewSet(viewsets.ViewSet):
                 - subscriptions: List of subscription details
         """
         try:
-
             from common.djangoapps.student.roles import (CourseInstructorRole, UserBasedRole)
             instructor_courses = UserBasedRole(request.user, CourseInstructorRole.ROLE).courses_with_role().count()
 
@@ -80,7 +79,6 @@ class CourseInventoryViewSet(viewsets.ViewSet):
                     total_courses = product.courses_count + total_courses
                 except Product.DoesNotExist:
                     logger.error(f"Error getting product {item.price.product}")
-                    return Response(status=500)
 
             # Calculate totals
             available_courses = max(0, total_courses - instructor_courses)
@@ -92,7 +90,7 @@ class CourseInventoryViewSet(viewsets.ViewSet):
             }
 
         except Exception as e:
-            logger.error(f" for user {request.user.username}: {str(e)}")
+            logger.error(f"Error getting inventory for user {request.user.username}: {str(e)}")
             inventory = {
                 'error': str(e),
                 'total_courses': 0,
@@ -102,7 +100,7 @@ class CourseInventoryViewSet(viewsets.ViewSet):
 
         return Response(inventory)
 
-    @action(detail=True, methods=['get'], url_path="delete")
+    @action(detail=True, methods=['delete'], url_path="delete")
     def delete_course(self, request, **kwargs):
         """
         Unassign a course from the current user.

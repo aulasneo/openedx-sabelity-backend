@@ -615,10 +615,6 @@ class WebhookEventRouter:
         supported event types. Allows multiple handlers per event type.
         """
         handlers = [
-            SubscriptionCreatedHandler(),
-            SubscriptionUpdatedHandler(),
-            SubscriptionDeletedHandler(),
-            PaymentSucceededHandler(),
             ProductCreatedHandler(),
             PriceCreatedHandler(),
             ProductUpdatedHandler(),

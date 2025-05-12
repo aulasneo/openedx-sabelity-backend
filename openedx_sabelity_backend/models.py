@@ -63,6 +63,7 @@ class Product(models.Model):
         return self.name
 
 
+
 class Plan(models.Model):
     stripe_id = models.CharField(max_length=100, unique=True)
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='prices')
@@ -76,6 +77,9 @@ class Plan(models.Model):
 
     def get_amount_display(self):
         return f"{self.unit_amount / 100:.2f} {self.currency.upper()}"
+
+    class Meta:
+        unique_together = [['product', 'billing_cycle']]
 
 
 class UserSubscription(models.Model):
