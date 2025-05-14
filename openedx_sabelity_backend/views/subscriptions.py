@@ -13,7 +13,7 @@ from openedx_sabelity_backend.base_interfaces import logger
 from openedx_sabelity_backend.models import Product, UserSubscription, StripeCustomer
 from openedx_sabelity_backend.serializers.products import ProductSerializer
 from openedx_sabelity_backend.stripe.services.checkout import CheckoutSessionService
-from openedx_sabelity_backend.stripe.services.subscription import SubscriptionService
+from openedx_sabelity_backend.stripe.services.subscription import SubscriptionService, SubscriptionItemService
 
 
 class SubscriptionViewSet(viewsets.ViewSet):
@@ -25,6 +25,9 @@ class SubscriptionViewSet(viewsets.ViewSet):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.checkout_service = CheckoutSessionService()
+        self.subscription_service = SubscriptionService()
+        self.subscription_item_service = SubscriptionItemService()
+
 
     @action(detail=False, methods=['post'])
     def create_checkout(self, request):
@@ -160,7 +163,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
                             # Extract product ID and quantity
                             product_id = None
                             quantity = 1
-                            breakpoint()
+
                             if hasattr(item, 'price') and hasattr(item.price, 'product'):
                                 product_id = item.price.product
                                 quantity = getattr(item, 'quantity', 1)
@@ -174,7 +177,6 @@ class SubscriptionViewSet(viewsets.ViewSet):
                             if product_id:
                                 try:
                                     # Get product details from database
-                                    breakpoint()
                                     product = Product.objects.get(stripe_id=product_id)
                                     product.prices.get(billing_cycle=item['plan']['interval'])
                                     # Calculate courses for this item
@@ -225,46 +227,6 @@ class SubscriptionViewSet(viewsets.ViewSet):
             messages.error(request,
                            "Ocurrió un error al verificar tu pago. Si tu pago fue exitoso, tu suscripción se activará pronto.")
             return redirect('subscription_plans')
-
-    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
-    def cancel(self, request):
-        """
-         Vista que maneja la redirección cuando un usuario cancela el proceso de pago en Stripe.
-
-         Esta vista:
-         1. Recibe al usuario después de cancelar el checkout de Stripe
-         2. Muestra información sobre la cancelación y opciones para continuar
-         3. Opcionalmente recopila información sobre la razón de la cancelación
-         """
-        try:
-            # Intentar recuperar información del plan que el usuario estaba considerando
-            # Nota: Esto puede no estar disponible ya que el proceso se canceló
-            plan_type = request.session.get('last_plan_type', '')
-            plan_name = "Plan de suscripción"
-
-            if plan_type:
-                try:
-                    product = Product.objects.get(stripe_id=plan_type)
-                    plan_name = product.name
-                except Product.DoesNotExist:
-                    logger.info(f"No se encontró producto para plan_type={plan_type}")
-
-            # Contexto para la plantilla
-            context = {
-                'plan_type': plan_type,
-                'plan_name': plan_name,
-                'customer_email': request.user.email,
-                'timestamp': datetime.now(),
-            }
-
-            return render(request, 'openedx_sabelity_backend/cancel_subscription.html', context)
-
-        except Exception as e:
-            logger.error(f"Error al procesar página de cancelación: {str(e)}")
-            # Aún con error, mostramos la página de cancelación con información mínima
-            return render(request, 'openedx_sabelity_backend/cancel_subscription.html', {
-                'timestamp': datetime.now(),
-            })
 
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
     def list_subscriptions(self, request):
@@ -698,20 +660,20 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @action(detail=False, methods=['get'])
+    @action(detail=False, methods=['post'])
     def create_checkout_with_multiple_items(self, request):
         """
         Creates a checkout session for a subscription with multiple items
 
         Request Body:
         {
-            "items": [
+            "items":  [
                 {
-                    "plan_type": "prod_SAlguV9FLUhaLq",
+                    "plan_type": "prod_SIY2DC4Hon40s3",
                     "quantity": 1
                 },
                 {
-                    "plan_type": "prod_SAllwjaBSTxkmI",
+                    "plan_type": "prod_SIY2ZRnWkfUGGG",
                     "quantity": 2
                 }
             ],
@@ -721,16 +683,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
         Returns:
             Response with checkout session details or error
         """
-        items = request.data.get('items', [
-                {
-                    "plan_type": "prod_SIY2DC4Hon40s3",
-                    "quantity": 1
-                },
-                {
-                    "plan_type": "prod_SIY2ZRnWkfUGGG",
-                    "quantity": 2
-                }
-            ])
+        items = request.data.get('items')
 
         billing_cycle = request.data.get('billing_cycle', 'month')
 
@@ -761,3 +714,202 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 {'error': str(e)},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+    @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])
+    def add_or_update_product(self, request, pk=None):
+        """
+        Adds a new product to an existing subscription or updates quantity if already exists
+
+        Request Body:
+        {
+            "price_id": "price_1234567890",
+            "quantity": 1  // optional, default is 1
+        }
+
+        Returns:
+            Response with updated subscription details or error
+        """
+        request_data = {
+            "price_id": "price_1RNwwOPNzaCtIkjRETcxbDzI",
+            "quantity": -2
+        }
+
+        subscription_id = pk
+        price_id = request_data.get('price_id')
+        quantity = request_data.get('quantity', 1)
+
+        if not subscription_id or not price_id:
+            return Response(
+                {'error': 'subscription_id and price_id are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            # Verify subscription belongs to this user
+            customer_id = request.user.stripe_customer.stripe_customer_id
+            subscription = self.subscription_service.retrieve_subscription(subscription_id)
+
+            # Check if subscription belongs to this customer
+            subscription_customer = getattr(subscription, 'customer', None)
+            if not subscription_customer and isinstance(subscription, dict):
+                subscription_customer = subscription.get('customer')
+
+            if subscription_customer != customer_id:
+                return Response(
+                    {'error': 'This subscription does not belong to the authenticated user'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            # Check if this price already exists in the subscription
+            existing_item_id = None
+            items = []
+            if hasattr(subscription, 'items') and hasattr(subscription.items, 'data'):
+                items = subscription.items.data
+            elif isinstance(subscription, dict) and 'items' in subscription:
+                items = subscription['items']['data']
+
+            for item in items:
+                item_price_id = None
+                item_id = None
+
+                # Handle both object and dictionary access patterns
+                if hasattr(item, 'price') and hasattr(item.price, 'id'):
+                    item_price_id = item.price.id
+                    item_id = item.id
+                elif isinstance(item, dict) and 'price' in item:
+                    if isinstance(item['price'], dict) and 'id' in item['price']:
+                        item_price_id = item['price']['id']
+                    elif hasattr(item['price'], 'id'):
+                        item_price_id = item['price'].id
+                    item_id = item.get('id')
+
+                if item_price_id == price_id:
+                    existing_item_id = item_id
+                    break
+
+            if existing_item_id:
+                # If price already exists, update the quantity instead of adding a new item
+                current_quantity = 0
+                for item in items:
+                    if (hasattr(item, 'id') and item.id == existing_item_id) or \
+                        (isinstance(item, dict) and item.get('id') == existing_item_id):
+                        if hasattr(item, 'quantity'):
+                            current_quantity = item.quantity
+                        elif isinstance(item, dict) and 'quantity' in item:
+                            current_quantity = item['quantity']
+                        break
+
+                # Add the new quantity to the existing one
+                new_quantity = current_quantity + quantity
+
+                # Update the item
+                updated_item = self.subscription_item_service.update_subscription_item(
+                    subscription_item_id=existing_item_id,
+                    quantity=new_quantity
+                )
+
+                return Response({
+                    'detail': 'Product quantity updated in subscription',
+                    'item': updated_item
+                })
+            else:
+                # Add as a new item if it doesn't exist yet
+                updated_subscription = self.subscription_item_service.add_subscription_item(
+                    subscription_id=subscription_id,
+                    price_id=price_id,
+                    quantity=quantity
+                )
+
+                return Response({
+                    'detail': 'Product added to subscription successfully',
+                    'subscription': updated_subscription
+                })
+
+        except StripeCustomer.DoesNotExist:
+            return Response(
+                {'error': 'No Stripe customer found for this user'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except Exception as e:
+            logger.error(f"Error adding/updating product in subscription: {str(e)}")
+            return Response(
+                {'error': f'Failed to add/update product: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=True, methods=['put'], permission_classes=[IsAuthenticated])
+    def change_plan(self, request, pk=None):
+        """
+        Changes subscription items from one plan to another (both upgrade and downgrade)
+
+        Request Body:
+        {
+            "from_price_id": "price_original_plan",
+            "to_price_id": "price_target_plan",
+            "quantity": 1,  // optional, default is 1 - how many items to change
+            "allow_proration": false  // optional, default is false
+        }
+
+        Returns:
+            Response with updated subscription details or error
+        """
+        subscription_id = pk
+        request_data = request.data
+
+        from_price_id = request_data.get('from_price_id')
+        to_price_id = request_data.get('to_price_id')
+        quantity = int(request_data.get('quantity', 1))
+        plan_change_type = request_data.get('plan_change_type')
+        target_quantity = int(request_data.get('target_quantity', quantity))
+        allow_proration = request_data.get('allow_proration', True)
+
+        # Validaciones básicas
+        if not subscription_id or not from_price_id or not to_price_id:
+            return Response(
+                {'error': 'subscription_id, from_price_id, and to_price_id are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if quantity < 1:
+            return Response(
+                {'error': 'quantity must be at least 1'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            updated_subscription = self.subscription_service.change_subscription_plan(
+                subscription_id=subscription_id,
+                from_price_id=from_price_id,
+                to_price_id=to_price_id,
+                quantity=quantity,
+                target_quantity=target_quantity,
+                proration_behavior=True if not allow_proration else 'create_prorations'
+            )
+
+            # Registrar el cambio de plan en logs
+            logger.info(
+                f"User {request.user.id} {plan_change_type} from {from_price_id} to {to_price_id}, quantity: {quantity}")
+
+            return Response({
+                'detail': f'Successfully {plan_change_type}',
+                'subscription': updated_subscription
+            })
+
+        except ValueError as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except stripe.error.StripeError as e:
+            logger.error(f"Stripe error when changing plan: {str(e)}")
+            return Response(
+                {'error': f'Stripe error: {str(e)}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            logger.error(f"Error changing plan: {str(e)}")
+            return Response(
+                {'error': f'Failed to change plan: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+

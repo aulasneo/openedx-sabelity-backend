@@ -185,61 +185,6 @@ class SubscriptionService(BaseStripeService):
 
         return self.list(**params)
 
-    def modify_subscription_items(
-        self,
-        subscription_id: str,
-        items: List[Dict[str, Any]],
-        proration_behavior: str = 'create_prorations'
-    ) -> Dict[str, Any]:
-        """
-        Modify items of an existing subscription.
-
-        Args:
-            subscription_id (str): ID of the subscription to modify
-            items (List[Dict[str, Any]]): List of items to modify
-                Format: [{'id': 'si_123', 'price': 'price_456', 'quantity': 2}]
-            proration_behavior (str, optional): Proration behavior.
-                Defaults to 'create_prorations'.
-
-        Returns:
-            Dict[str, Any]: Updated subscription details
-        """
-        return self.update(
-            subscription_id,
-            items=items,
-            proration_behavior=proration_behavior
-        )
-
-    def add_subscription_item(
-        self,
-        subscription_id: str,
-        price_id: str,
-        quantity: int = 1,
-        proration_behavior: str = 'create_prorations'
-    ) -> Dict[str, Any]:
-        """
-        Add a new item to an existing subscription.
-
-        Args:
-            subscription_id (str): Subscription ID
-            price_id (str): Price ID for the new item
-            quantity (int, optional): Quantity of the new item. Defaults to 1.
-            proration_behavior (str, optional): Proration behavior.
-                Defaults to 'create_prorations'.
-
-        Returns:
-            Dict[str, Any]: The created subscription item
-        """
-        try:
-            return stripe.SubscriptionItem.create(
-                subscription=subscription_id,
-                price=price_id,
-                quantity=quantity,
-                proration_behavior=proration_behavior
-            )
-        except Exception as e:
-            self._handle_stripe_error(e)
-
     def create_subscription_from_user(
         self,
         user: User,
@@ -284,3 +229,155 @@ class SubscriptionService(BaseStripeService):
             metadata=base_metadata,
             **kwargs
         )
+
+    def change_subscription_plan(self, subscription_id, from_price_id, to_price_id, quantity=1,
+                                 target_quantity=1,
+                                 proration_behavior=True):
+        """
+        Changes subscription items from one plan to another (works for both upgrades and downgrades)
+
+        Args:
+            subscription (dict): The Stripe subscription
+            from_price_id (str): The original price ID to change from
+            to_price_id (str): The target price ID to change to
+            quantity (int): The quantity of items to change
+            proration_behavior (str): How to handle proration
+
+        Returns:
+            The updated subscription object
+        """
+
+        try:
+            subscription = self.retrieve_subscription(subscription_id)
+
+            # Find the original item
+            from_item = None
+            from_item_quantity = 0
+            items = subscription['items']['data']
+            for item in items:
+                if item.price.id == from_price_id:
+                    from_item = item.id
+                    from_item_quantity = item.quantity
+                    break
+
+            if not from_item:
+                raise ValueError(f"No subscription item found with price ID {from_price_id}")
+
+            if quantity > from_item_quantity:
+                raise ValueError(f"Cannot change {quantity} items when only {from_item_quantity} exist")
+
+            # Check if the target price already exists
+            to_item = None
+            to_item_quantity = 0
+
+            for item in items:
+                if item.price.id == to_price_id:
+                    to_item = item.id
+                    to_item_quantity = item.quantity
+                    break
+
+            # Prepare items array for update
+            items = []
+
+            # Handle original item
+            if quantity >= from_item_quantity:
+                # Remove completely
+                items.append({
+                    'id': from_item,
+                    'deleted': True
+                })
+            else:
+                # Reduce quantity
+                items.append({
+                    'id': from_item,
+                    'quantity': from_item_quantity - quantity
+                })
+
+            if to_item:
+                # Update existing item
+                items.append({
+                    'id': to_item,
+                    'quantity': to_item_quantity + target_quantity  # Usar target_quantity aquí
+                })
+            else:
+                # Add new item
+                items.append({
+                    'price': to_price_id,
+                    'quantity': target_quantity  # Usar target_quantity aquí
+                })
+
+            # Update the subscription
+            updated_subscription = self.update(
+                subscription_id,
+                proration_behavior=proration_behavior,
+                items=items
+            )
+            return updated_subscription
+
+        except stripe.error.StripeError as e:
+            self._handle_stripe_error(e)
+        except Exception as e:
+            self._handle_stripe_error(e)
+
+
+
+class SubscriptionItemService(BaseStripeService):
+
+    def __init__(self):
+        """
+        Initialize the SubscriptionService.
+
+        Sets up:
+        - Base Stripe subscription service
+        - Customer service for user-customer management
+        """
+        super().__init__(stripe.SubscriptionItem)
+
+
+    def add_subscription_item(
+        self,
+        subscription_id: str,
+        price_id: str,
+        quantity: int = 1,
+    ) -> Dict[str, Any]:
+        """
+        Add a new item to an existing subscription.
+
+        Args:
+            subscription_id (str): Subscription ID
+            price_id (str): Price ID for the new item
+            quantity (int, optional): Quantity of the new item. Defaults to 1.
+            proration_behavior (str, optional): Proration behavior.
+                Defaults to 'create_prorations'.
+
+        Returns:
+            Dict[str, Any]: The created subscription item
+        """
+        try:
+            return self.create(
+                subscription=subscription_id,
+                price=price_id,
+                quantity=quantity,
+                proration_behavior=True
+            )
+        except Exception as e:
+            self._handle_stripe_error(e)
+
+    def update_subscription_item(self, subscription_item_id, quantity):
+        """
+        Updates an existing subscription item, typically to change quantity
+
+        Args:
+            subscription_item_id (str): The ID of the subscription item to update
+            quantity (int): The new quantity
+
+        Returns:
+            The updated subscription item
+        """
+        try:
+            return self.update(
+                subscription_item_id,
+                quantity=quantity
+            )
+        except Exception as e:
+            self._handle_stripe_error(e)
