@@ -14,6 +14,7 @@ from openedx_sabelity_backend.models import Product, UserSubscription, StripeCus
 from openedx_sabelity_backend.serializers.products import ProductSerializer
 from openedx_sabelity_backend.stripe.services.checkout import CheckoutSessionService
 from openedx_sabelity_backend.stripe.services.subscription import SubscriptionService, SubscriptionItemService
+from openedx_sabelity_backend.utils import update_course_creator_status
 
 
 class SubscriptionViewSet(viewsets.ViewSet):
@@ -66,6 +67,15 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 cancel_url=cancel_url,
                 billing_cycle=billing_cycle
             )
+
+            # Update user to courseCreator status after successful checkout creation
+            try:
+                update_course_creator_status(request.user, 'granted')
+                logger.info(f"Successfully updated courseCreator status for user {request.user.username}")
+            except Exception as creator_error:
+                logger.error(f"Failed to update courseCreator status for user {request.user.username}: {str(creator_error)}")
+                # Don't fail the checkout creation if courseCreator update fails
+                # Just log the error and continue
 
             return Response(result)
         except Exception as e:
