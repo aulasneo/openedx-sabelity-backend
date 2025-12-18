@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.utils.html import format_html
+from django.urls import reverse
 from .models import (
     StripeCustomer,
     UserSubscription,
@@ -75,18 +76,19 @@ class CustomerCourseAdmin(admin.ModelAdmin):
 class PaymentRecordAdmin(admin.ModelAdmin):
     list_display = ('invoice_id', 'subscription_link', 'user_info', 'amount_display', 'status', 'payment_date')
     list_filter = ('status', 'payment_date')
-    search_fields = ('invoice_id', 'user_subscription__stripe_subscription_id', 'user_subscription__user__username')
+    search_fields = ('invoice_id', 'user_subscription__stripe_subscription_id', 'user_subscription__customer__user__username')
 
     def subscription_link(self, obj):
         return format_html(
             '<a href="{}">{}</a>',
+            reverse('admin:openedx_sabelity_backend_usersubscription_change', args=[obj.user_subscription.id]),
             obj.user_subscription.stripe_subscription_id[:15]
         )
 
     subscription_link.short_description = "Subscription"
 
     def user_info(self, obj):
-        return obj.user_subscription.user.username
+        return obj.user_subscription.customer.user.username
 
     user_info.short_description = "User"
 
@@ -96,7 +98,7 @@ class PaymentRecordAdmin(admin.ModelAdmin):
     amount_display.short_description = "Amount"
 
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('user_subscription', 'user_subscription__user')
+        return super().get_queryset(request).select_related('user_subscription', 'user_subscription__customer', 'user_subscription__customer__user')
 
 
 class PlanInline(admin.TabularInline):
@@ -143,6 +145,7 @@ class PlanAdmin(admin.ModelAdmin):
     def product_name(self, obj):
         return format_html(
             '<a href="{}">{}</a>',
+            reverse('admin:openedx_sabelity_backend_product_change', args=[obj.product.id]),
             obj.product.name
         )
 

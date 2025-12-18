@@ -32,6 +32,7 @@ INSTALLED_APPS = (
     'django.contrib.contenttypes',
     'django.contrib.messages',
     'django.contrib.sessions',
+    'django.contrib.staticfiles',
     'openedx_sabelity_backend',
 )
 
@@ -51,11 +52,19 @@ MIDDLEWARE = (
 
 TEMPLATES = [{
     'BACKEND': 'django.template.backends.django.DjangoTemplates',
-    'APP_DIRS': False,
+    'APP_DIRS': True,  # enable app templates (required for admin)
+    'DIRS': [],
     'OPTIONS': {
         'context_processors': [
+            'django.template.context_processors.request',  # required for admin sidebar
             'django.contrib.auth.context_processors.auth',  # this is required for admin
             'django.contrib.messages.context_processors.messages',  # this is required for admin
         ],
     },
 }]
+
+# Use BigAutoField by default to avoid auto-created PK warnings
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Static files for admin
+STATIC_URL = '/static/'

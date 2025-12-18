@@ -1,5 +1,6 @@
 from datetime import datetime
 import stripe
+import requests
 
 from django.shortcuts import redirect, render
 from rest_framework import viewsets, status
@@ -580,6 +581,224 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])
+    def upcoming_invoice(self, request, **kwargs):
+        """Return the upcoming invoice for a given subscription.
+
+        This endpoint is consumed by the frontend billing section via
+        `/api/v1/course-subscription/{subscription_id}/upcoming_invoice/`.
+
+        Response format (amounts in cents to match Stripe):
+        {
+            "currency": "usd",
+            "subtotal": 1000,
+            "taxAmount": 210,
+            "total": 1210,
+            "lines": [
+                {
+                    "id": "il_...",
+                    "description": "...",
+                    "quantity": 1,
+                    "unitAmount": 1000,
+                    "amount": 1000
+                }
+            ]
+        }
+        """
+        try:
+            subscription_id = kwargs.get('pk')
+            if not subscription_id:
+                return Response(
+                    {'error': 'Subscription ID is required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            try:
+                stripe_customer = StripeCustomer.objects.get(user=request.user)
+            except StripeCustomer.DoesNotExist:
+                return Response(
+                    {'error': 'No Stripe customer found for this user'},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            customer_id = stripe_customer.stripe_customer_id
+
+            # Verify that the subscription belongs to this customer
+            subscription_details = self.subscription_service.retrieve_subscription(subscription_id)
+
+            subscription_customer = None
+            if hasattr(subscription_details, 'customer'):
+                subscription_customer = subscription_details.customer
+            elif isinstance(subscription_details, dict) and 'customer' in subscription_details:
+                subscription_customer = subscription_details['customer']
+
+            if subscription_customer != customer_id:
+                return Response(
+                    {'error': 'This subscription does not belong to the authenticated user'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            try:
+                # Call Stripe's invoice preview endpoint directly via HTTP,
+                # using the same api_key already configured globally by
+                # BaseStripeService.initialize(). Do not embed any key here.
+                stripe_key = stripe.api_key
+                if not stripe_key:
+                    return Response(
+                        {
+                            'error': 'Stripe is not configured in this environment',
+                            'detail': 'stripe.api_key is empty when calling upcoming invoice',
+                        },
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    )
+
+                resp = requests.post(
+                    "https://api.stripe.com/v1/invoices/create_preview",
+                    data={
+                        "customer": customer_id,
+                        "subscription": subscription_id,
+                    },
+                    headers={"Authorization": f"Bearer {stripe_key}"},
+                    timeout=10,
+                )
+
+                resp.raise_for_status()
+                invoice = resp.json()
+
+            except requests.exceptions.HTTPError as e:
+                body = getattr(e.response, 'text', '')
+                logger.error(f"Stripe HTTP error retrieving upcoming invoice: {e} - body={body}")
+                return Response(
+                    {
+                        'error': 'Failed to retrieve upcoming invoice from Stripe',
+                        'detail': body or str(e),
+                    },
+                    status=status.HTTP_502_BAD_GATEWAY
+                )
+            except Exception as e:
+                detail_msg = f"{type(e).__name__}: {repr(e)}"
+                logger.error(f"Unexpected error calling Stripe upcoming invoice: {detail_msg}")
+                return Response(
+                    {
+                        'error': 'Failed to retrieve upcoming invoice',
+                        'detail': detail_msg,
+                    },
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+            # Safely extract amounts in cents
+            currency = (invoice.get('currency') if isinstance(invoice, dict) else None) or 'usd'
+
+            # Stripe may or may not populate subtotal/total depending on invoice type.
+            # Try several common fields to avoid returning null when we have data.
+            subtotal = None
+            total = None
+            tax_amount = None
+
+            if isinstance(invoice, dict):
+                subtotal = (
+                    invoice.get('subtotal')
+                    or invoice.get('amount_subtotal')
+                    or invoice.get('amount_due')
+                )
+
+                total = (
+                    invoice.get('total')
+                    or invoice.get('amount_due')
+                    or invoice.get('amount_remaining')
+                    or invoice.get('amount_paid')
+                )
+
+                tax_amount = invoice.get('tax')
+
+            # Extract line items from invoice.lines.data
+            lines_data = []
+            raw_lines = None
+            if isinstance(invoice, dict) and 'lines' in invoice and isinstance(invoice['lines'], dict):
+                lines_obj = invoice['lines']
+
+                # Start with the lines included in the preview response
+                raw_lines = lines_obj.get('data') or []
+
+                # If Stripe indicates there are more lines, fetch them explicitly
+                try:
+                    if lines_obj.get('has_more') and lines_obj.get('url'):
+                        lines_url = lines_obj['url']  # e.g. "/v1/invoices/in_xxx/lines"
+                        resp_lines = requests.get(
+                            f"https://api.stripe.com{lines_url}",
+                            params={"limit": 100},
+                            headers={"Authorization": f"Bearer {stripe_key}"},
+                            timeout=10,
+                        )
+                        resp_lines.raise_for_status()
+                        full_lines = resp_lines.json()
+                        if isinstance(full_lines, dict) and isinstance(full_lines.get('data'), list):
+                            raw_lines = full_lines['data']
+                except Exception as e:
+                    # If this extra call fails, fall back to the original 10 lines
+                    logger.warning(f"Error fetching full upcoming invoice lines: {str(e)}")
+
+            if raw_lines:
+                for line in raw_lines:
+                    try:
+                        line_id = getattr(line, 'id', None) or (line.get('id') if isinstance(line, dict) else None)
+                        description = getattr(line, 'description', None)
+                        if description is None and isinstance(line, dict):
+                            description = line.get('description')
+
+                        quantity = getattr(line, 'quantity', None)
+                        if quantity is None and isinstance(line, dict):
+                            quantity = line.get('quantity')
+
+                        # Period information for display (epoch seconds)
+                        period_start = None
+                        period_end = None
+                        if isinstance(line, dict) and 'period' in line and isinstance(line['period'], dict):
+                            period_start = line['period'].get('start')
+                            period_end = line['period'].get('end')
+
+                        unit_amount = None
+                        total_amount = None
+
+                        # Try price.unit_amount and amount fields
+                        price_obj = line.get('price') if isinstance(line, dict) else None
+                        if price_obj is not None and isinstance(price_obj, dict):
+                            unit_amount = price_obj.get('unit_amount')
+
+                        total_amount = line.get('amount') if isinstance(line, dict) else None
+
+                        lines_data.append({
+                            'id': line_id,
+                            'description': description,
+                            'quantity': quantity,
+                            'periodStart': period_start,
+                            'periodEnd': period_end,
+                            'unitAmount': unit_amount,
+                            'amount': total_amount,
+                        })
+                    except Exception as e:
+                        logger.warning(f"Error processing upcoming invoice line: {str(e)}")
+
+            response_data = {
+                'currency': currency,
+                'subtotal': subtotal,
+                'taxAmount': tax_amount,
+                'total': total,
+                'lines': lines_data,
+            }
+
+            return Response(response_data)
+
+        except Exception as e:
+            logger.error(f"Error retrieving upcoming invoice for subscription {kwargs.get('pk')}: {str(e)}")
+            return Response(
+                {
+                    'error': 'Failed to retrieve upcoming invoice',
+                    'detail': str(e),
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     @action(detail=False, methods=['delete'], permission_classes=[IsAuthenticated])
     def cancel_subscription(self, request):
         """
@@ -739,14 +958,15 @@ class SubscriptionViewSet(viewsets.ViewSet):
         Returns:
             Response with updated subscription details or error
         """
-        request_data = {
-            "price_id": "price_1RNwwOPNzaCtIkjRETcxbDzI",
-            "quantity": -2
-        }
-
         subscription_id = pk
-        price_id = request_data.get('price_id')
-        quantity = request_data.get('quantity', 1)
+
+        # Leer parámetros reales enviados por el frontend vía query string
+        price_id = request.query_params.get('price_id')
+        raw_quantity = request.query_params.get('quantity', 1)
+        try:
+            quantity = int(raw_quantity)
+        except (TypeError, ValueError):
+            quantity = 1
 
         if not subscription_id or not price_id:
             return Response(
@@ -754,7 +974,32 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        if quantity == 0:
+            return Response(
+                {'error': 'quantity must be non-zero'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         try:
+            # Si el frontend envía un ID de producto (prod_...), resolver el price_id real desde la BD
+            original_price_id = price_id
+            if isinstance(price_id, str) and price_id.startswith('prod_'):
+                try:
+                    product = Product.objects.get(stripe_id=price_id)
+                    last_price = product.prices.all().last()
+                    if last_price and last_price.stripe_id:
+                        price_id = last_price.stripe_id
+                    else:
+                        return Response(
+                            {'error': f'No price found for product {price_id}'},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                except Product.DoesNotExist:
+                    return Response(
+                        {'error': f'Product not found for stripe_id {price_id}'},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+
             # Verify subscription belongs to this user
             customer_id = request.user.stripe_customer.stripe_customer_id
             subscription = self.subscription_service.retrieve_subscription(subscription_id)
@@ -780,20 +1025,31 @@ class SubscriptionViewSet(viewsets.ViewSet):
 
             for item in items:
                 item_price_id = None
+                item_product_id = None
                 item_id = None
 
                 # Handle both object and dictionary access patterns
-                if hasattr(item, 'price') and hasattr(item.price, 'id'):
-                    item_price_id = item.price.id
-                    item_id = item.id
+                if hasattr(item, 'price'):
+                    if hasattr(item.price, 'id'):
+                        item_price_id = item.price.id
+                    if hasattr(item.price, 'product'):
+                        item_product_id = item.price.product
+                    if hasattr(item, 'id'):
+                        item_id = item.id
                 elif isinstance(item, dict) and 'price' in item:
-                    if isinstance(item['price'], dict) and 'id' in item['price']:
-                        item_price_id = item['price']['id']
-                    elif hasattr(item['price'], 'id'):
-                        item_price_id = item['price'].id
+                    price_obj = item['price']
+                    if isinstance(price_obj, dict):
+                        item_price_id = price_obj.get('id')
+                        item_product_id = price_obj.get('product')
+                    else:
+                        if hasattr(price_obj, 'id'):
+                            item_price_id = price_obj.id
+                        if hasattr(price_obj, 'product'):
+                            item_product_id = price_obj.product
                     item_id = item.get('id')
 
-                if item_price_id == price_id:
+                # Aceptar tanto price_id (price_...) como product_id (prod_...)
+                if price_id in (item_price_id, item_product_id):
                     existing_item_id = item_id
                     break
 
@@ -809,10 +1065,33 @@ class SubscriptionViewSet(viewsets.ViewSet):
                             current_quantity = item['quantity']
                         break
 
-                # Add the new quantity to the existing one
+                # Regla de negocio: no se puede reducir más de lo que ya tiene
+                if quantity < 0 and abs(quantity) > current_quantity:
+                    return Response(
+                        {'error': 'Cannot decrease more items than currently subscribed'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+                # Calcular nueva cantidad
                 new_quantity = current_quantity + quantity
 
-                # Update the item
+                # Si la nueva cantidad es menor o igual a 0, eliminar el item de la suscripción
+                if new_quantity <= 0:
+                    try:
+                        self.subscription_item_service.delete(existing_item_id)
+                    except Exception as e:
+                        logger.error(f"Error deleting subscription item {existing_item_id}: {str(e)}")
+                        return Response(
+                            {'error': f'Failed to delete subscription item: {str(e)}'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                        )
+
+                    return Response({
+                        'detail': 'Subscription item removed',
+                        'item_id': existing_item_id
+                    })
+
+                # Actualizar la cantidad del item existente
                 updated_item = self.subscription_item_service.update_subscription_item(
                     subscription_item_id=existing_item_id,
                     quantity=new_quantity
@@ -823,6 +1102,13 @@ class SubscriptionViewSet(viewsets.ViewSet):
                     'item': updated_item
                 })
             else:
+                # Si el item no existe todavía, solo permitimos cantidades positivas
+                if quantity <= 0:
+                    return Response(
+                        {'error': 'Quantity must be positive when adding a new subscription item'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
                 # Add as a new item if it doesn't exist yet
                 updated_subscription = self.subscription_item_service.add_subscription_item(
                     subscription_id=subscription_id,

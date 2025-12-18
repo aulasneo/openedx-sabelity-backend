@@ -23,7 +23,6 @@ class Command(BaseCommand):
                     'name': stripe_product.name,
                     'active': stripe_product.active,
                     'description': stripe_product.description,
-                    'metadata': stripe_product.metadata,
                 }
             )
 
@@ -53,7 +52,6 @@ class Command(BaseCommand):
                         'billing_cycle': billing_cycle,
                         'unit_amount': stripe_price.unit_amount,
                         'active': stripe_price.active,
-                        'metadata': stripe_price.metadata,
                     }
                 )
 

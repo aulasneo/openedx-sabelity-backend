@@ -2,6 +2,7 @@
 URLs for openedx_sabelity_backend.
 """
 from django.urls import path, include
+from django.contrib import admin
 from rest_framework.routers import DefaultRouter
 from openedx_sabelity_backend.views import CourseDeleteView
 from openedx_sabelity_backend.views.inventory import CourseInventoryViewSet
@@ -15,6 +16,7 @@ router.register(r'course-subscription', SubscriptionViewSet, basename='course-su
 
 
 urlpatterns = [
+    path('admin/', admin.site.urls),
     path(
         '<str:course_key_string>/delete/',
         CourseInventoryViewSet.as_view({'get': 'delete_course'}),
