@@ -104,6 +104,11 @@ class UserSubscription(models.Model):
         """Returns the number of courses by subscription."""
         return self.plan.product.courses_count
 
+    def available_courses(self):
+        total = self.get_courses_count()
+        assigned = CustomerCourse.objects.filter(customer=self.customer).count()
+        return max(total - assigned, 0)
+
     def __str__(self):
         return f"Subscription {self.stripe_subscription_id} for {self.customer.user.username}"
 
