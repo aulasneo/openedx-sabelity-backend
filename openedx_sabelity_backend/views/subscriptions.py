@@ -68,15 +68,6 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 billing_cycle=billing_cycle
             )
 
-            # Update user to courseCreator status after successful checkout creation
-            try:
-                update_course_creator_status(request.user, 'granted')
-                logger.info(f"Successfully updated courseCreator status for user {request.user.username}")
-            except Exception as creator_error:
-                logger.error(f"Failed to update courseCreator status for user {request.user.username}: {str(creator_error)}")
-                # Don't fail the checkout creation if courseCreator update fails
-                # Just log the error and continue
-
             return Response(result)
         except Exception as e:
             return Response(
@@ -215,6 +206,15 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 logger.warning(f"No subscription ID found in session {session_id}")
                 subscription_status = "pending"
 
+
+            # Update user to courseCreator status after successful payment confirmation
+            try:
+                update_course_creator_status(request.user, 'granted')
+                logger.info(f"Successfully updated courseCreator status for user {request.user.username} after successful payment")
+            except Exception as creator_error:
+                logger.error(f"Failed to update courseCreator status for user {request.user.username}: {str(creator_error)}")
+                # Don't fail the success page if courseCreator update fails
+                # Just log the error and continue
 
             # Prepare context for template
             context = {
