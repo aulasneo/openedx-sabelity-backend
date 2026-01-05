@@ -50,47 +50,44 @@ class CourseInventoryViewSet(viewsets.ViewSet):
             print("====> CUSTOMER", instructor_courses)
     
     
-            # Get active subscriptions for this customer
+            # Get active subscriptions for this customer (all of them)
             subscriptions = subscription_service.list_customer_subscriptions(
                 customer_id=customer_id,
                 status='active',
-                limit=1  # Assuming one active subscription per user
             )
             print("====> LIST CUS SUBS", subscriptions)
-    
-    
+
+
             # Check if there are any active subscriptions
             if not subscriptions.data:
                 return Response(
                     {'detail': 'No active subscription found for this user'},
                     status=status.HTTP_404_NOT_FOUND
                 )
-    
-            # Get the subscription details
-            subscription = subscriptions.data[0]
-            subscription_id = subscription.id
-    
-            # Get more detailed information about the subscription
-            subscription_details = subscription_service.retrieve_subscription(subscription_id)
-    
-            # Get plan information
-            items = subscription_details['items']['data']
-            print("====> ITEMS", items)
-    
+            # Aggregate course counts from all active subscriptions
             total_courses = 0
-            for item in items:
-                try:
-                    product = Product.objects.get(stripe_id=item.price.product)
-                    # Tener en cuenta la cantidad de cada item de suscripción.
-                    item_quantity = getattr(item, 'quantity', 1) or 1
-                    total_courses += product.courses_count * item_quantity
-                except Product.DoesNotExist:
-                    logger.error(f"Error getting product {item.price.product}")
+            for subscription in subscriptions.data:
+                subscription_id = subscription.id
+
+                # Get more detailed information about each subscription
+                subscription_details = subscription_service.retrieve_subscription(subscription_id)
+
+                # Get plan information
+                items = subscription_details['items']['data']
+                print("====> ITEMS FOR SUB", subscription_id, items)
+
+                for item in items:
+                    try:
+                        product = Product.objects.get(stripe_id=item.price.product)
+                        # Tener en cuenta la cantidad de cada item de suscripción.
+                        item_quantity = getattr(item, 'quantity', 1) or 1
+                        total_courses += product.courses_count * item_quantity
+                    except Product.DoesNotExist:
+                        logger.error(f"Error getting product {item.price.product}")
     
             # Calculate totals
             available_courses = max(0, total_courses - instructor_courses)
             print("====> ITEMS", total_courses)
-    
     
             inventory = {
                 'total_courses': total_courses,

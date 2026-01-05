@@ -799,6 +799,179 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    def billing_history(self, request):
+        """Return all paid invoices for the authenticated user's Stripe customer.
+
+        This is used by the frontend BillingHistoryPanel to show a global
+        billing history (not tied to a single subscription) and the total
+        billed in the current month.
+
+        Response format (amounts in major currency units, e.g. USD):
+        {
+            "currency": "usd",
+            "payments": [
+                {
+                    "id": "in_...",
+                    "number": "...",
+                    "amount_paid": 10.0,
+                    "currency": "usd",
+                    "status": "paid",
+                    "created": "2025-01-05T15:00:00Z",
+                    "period_start": "2025-01-05T15:00:00Z",
+                    "period_end": "2025-02-05T15:00:00Z",
+                    "invoice_pdf": "https://...",
+                    "hosted_invoice_url": "https://...",
+                }
+            ],
+            "current_month_total": 30.0,
+        }
+        """
+
+        try:
+            try:
+                stripe_customer = StripeCustomer.objects.get(user=request.user)
+            except StripeCustomer.DoesNotExist:
+                return Response(
+                    {'error': 'No Stripe customer found for this user'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            customer_id = stripe_customer.stripe_customer_id
+
+            # List all paid invoices for this customer (across subscriptions)
+            invoices = stripe.Invoice.list(
+                customer=customer_id,
+                status='paid',
+                limit=100,
+            )
+
+            # Also fetch subscriptions for this customer to know which ones are canceled
+            subscriptions = stripe.Subscription.list(
+                customer=customer_id,
+                status='all',
+                limit=100,
+            )
+            subscription_status_map = {}
+            for sub in getattr(subscriptions, 'data', []) or []:
+                try:
+                    subscription_status_map[sub.id] = getattr(sub, 'status', None)
+                except Exception:
+                    continue
+
+            payments = []
+            current_month_total = 0.0
+
+            # Determine current month/year in server timezone
+            now = datetime.utcnow()
+            current_year = now.year
+            current_month = now.month
+
+            for invoice in getattr(invoices, 'data', []) or []:
+                try:
+                    invoice_created = getattr(invoice, 'created', None)
+                    created_dt = datetime.fromtimestamp(invoice_created) if invoice_created else None
+
+                    sub_id = getattr(invoice, 'subscription', None)
+                    sub_status = subscription_status_map.get(sub_id)
+
+                    amount_major = (invoice.amount_paid or 0) / 100.0
+
+                    # Try to infer product/plan information from the first invoice line
+                    subscription_name = None
+                    billing_cycle = None
+                    try:
+                        lines = getattr(invoice, 'lines', None)
+                        raw_lines = getattr(lines, 'data', None) if lines is not None else None
+                        first_line = raw_lines[0] if raw_lines else None
+                        if first_line is not None:
+                            price_obj = getattr(first_line, 'price', None)
+                            if price_obj is None and isinstance(first_line, dict):
+                                price_obj = first_line.get('price')
+
+                            product_id = None
+                            interval = None
+                            if price_obj is not None:
+                                if hasattr(price_obj, 'product'):
+                                    product_id = price_obj.product
+                                elif isinstance(price_obj, dict):
+                                    product_id = price_obj.get('product')
+
+                                # Try to get recurring interval if present
+                                recurring_obj = None
+                                if hasattr(price_obj, 'recurring'):
+                                    recurring_obj = price_obj.recurring
+                                elif isinstance(price_obj, dict):
+                                    recurring_obj = price_obj.get('recurring')
+
+                                if recurring_obj is not None:
+                                    if hasattr(recurring_obj, 'interval'):
+                                        interval = recurring_obj.interval
+                                    elif isinstance(recurring_obj, dict):
+                                        interval = recurring_obj.get('interval')
+
+                            if product_id:
+                                try:
+                                    product = Product.objects.get(stripe_id=product_id)
+                                    subscription_name = product.name
+                                except Product.DoesNotExist:
+                                    subscription_name = None
+
+                            billing_cycle = interval
+                    except Exception as plan_e:
+                        logger.warning(f"Error inferring plan info from invoice in billing_history: {str(plan_e)}")
+
+                    payment = {
+                        'id': invoice.id,
+                        'number': getattr(invoice, 'number', None),
+                        'subscription_id': sub_id,
+                        'subscription_status': sub_status,
+                        'subscription_name': subscription_name,
+                        'billing_cycle': billing_cycle,
+                        'amount_paid': amount_major,
+                        'currency': getattr(invoice, 'currency', 'usd'),
+                        'status': getattr(invoice, 'status', None),
+                        'created': created_dt,
+                        'invoice_pdf': getattr(invoice, 'invoice_pdf', None),
+                        'hosted_invoice_url': getattr(invoice, 'hosted_invoice_url', None),
+                    }
+                    payments.append(payment)
+
+                    # Sum invoices for the current month, excluding invoices whose subscriptions are canceled
+                    if (
+                        created_dt
+                        and created_dt.year == current_year
+                        and created_dt.month == current_month
+                        and sub_status != 'canceled'
+                    ):
+                        current_month_total += amount_major
+                except Exception as inner_e:
+                    logger.warning(f"Error processing invoice in billing_history: {str(inner_e)}")
+
+            currency = None
+            if payments:
+                currency = payments[0].get('currency') or 'usd'
+            else:
+                currency = 'usd'
+
+            return Response(
+                {
+                    'currency': currency,
+                    'payments': payments,
+                    'current_month_total': current_month_total,
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Error retrieving billing history: {str(e)}")
+            return Response(
+                {
+                    'error': 'Failed to retrieve billing history',
+                    'detail': str(e),
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
     @action(detail=False, methods=['delete'], permission_classes=[IsAuthenticated])
     def cancel_subscription(self, request):
         """
