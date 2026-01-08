@@ -8,9 +8,10 @@ from openedx_sabelity_backend.stripe.services.customer import CustomerService
 
 try:
     # Open edX / Studio model
-    from cms.djangoapps.course_creators.models import CourseCreator
+    from cms.djangoapps.course_creators.models import CourseCreator, send_user_notification
 except Exception:  # pragma: no cover
     CourseCreator = None
+    send_user_notification = None
 
 
 logger = logging.getLogger(__name__)
@@ -112,6 +113,14 @@ def update_course_creator_status(user, status='granted'):
                 raise RuntimeError(
                     "No staff user found (required as CourseCreator.admin for post_save side-effects)"
                 )
+
+            # Prevent course_creators.admin email rendering in contexts where template
+            # variables like `site` may be missing (e.g., running from shell/task).
+            if send_user_notification is not None:
+                for receiver_function in send_user_notification._live_receivers(CourseCreator):
+                    if receiver_function.__module__ == 'cms.djangoapps.course_creators.admin':
+                        send_user_notification.disconnect(receiver_function, sender=CourseCreator)
+
             course_creator.admin = admin_user
             course_creator.save()
             course_creator.refresh_from_db()
