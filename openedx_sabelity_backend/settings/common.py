@@ -29,4 +29,13 @@ def plugin_settings(settings):
     
     # Habilitar credenciales CORS
     settings.CORS_ALLOW_CREDENTIALS = True
+    
+    # Configuración para CourseCreator y creación de cursos
+    if not hasattr(settings, 'FEATURES'):
+        settings.FEATURES = {}
+    
+    settings.FEATURES.update({
+        'ENABLE_CREATOR_GROUP': True,    # Activa el sistema de CourseCreator por organización
+        'DISABLE_COURSE_CREATION': False, # Permite la creación de cursos
+    })
 

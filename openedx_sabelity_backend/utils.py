@@ -9,9 +9,13 @@ from openedx_sabelity_backend.stripe.services.customer import CustomerService
 try:
     # Open edX / Studio model
     from cms.djangoapps.course_creators.models import CourseCreator, send_user_notification
+    from common.djangoapps.student.roles import CourseCreatorRole
+    from common.djangoapps.student.auth import user_has_role
 except Exception:  # pragma: no cover
     CourseCreator = None
     send_user_notification = None
+    CourseCreatorRole = None
+    user_has_role = None
 
 
 logger = logging.getLogger(__name__)
@@ -80,14 +84,26 @@ def update_course_creator_status(user, status='granted'):
         if org_for_user is not None:
             org_assigned = course_creator.organizations.filter(pk=org_for_user.pk).exists()
 
+        # 4) Check if user has CourseCreatorRole assigned
+        has_creator_role = False
+        if CourseCreatorRole is not None and user_has_role is not None:
+            course_creator_role = CourseCreatorRole()
+            has_creator_role = user_has_role(user, course_creator_role)
+
         already_ok = (
             course_creator.state == status
             and course_creator.all_organizations is False
             and org_assigned
             and stripe_ready
+            and has_creator_role
         )
         if already_ok:
+            print(f"🔄 UTILS DEBUG: already_ok=True, returning early")
+            logger.info("Already OK - returning early")
             return True
+
+        print(f"🔄 UTILS DEBUG: already_ok=False, continuing...")
+        logger.info("Continuing with configuration updates...")
 
         # Ensure the user is NOT granted access to all orgs
         needs_save = False
@@ -125,6 +141,21 @@ def update_course_creator_status(user, status='granted'):
             course_creator.save()
             course_creator.refresh_from_db()
 
+        # Assign CourseCreatorRole if not already assigned
+        print(f"🔄 UTILS DEBUG: Checking role assignment - CourseCreatorRole: {CourseCreatorRole is not None}, has_role: {has_creator_role}")
+        if CourseCreatorRole is not None and not has_creator_role:
+            print(f"🔄 UTILS DEBUG: Assigning CourseCreatorRole...")
+            logger.info(f"Assigning CourseCreatorRole to user {user.username}")
+            course_creator_role = CourseCreatorRole()
+            course_creator_role.add_users(user)
+            print(f"🔄 UTILS DEBUG: CourseCreatorRole assigned!")
+            logger.info(f"CourseCreatorRole assigned to user {user.username}")
+        else:
+            print(f"🔄 UTILS DEBUG: Skipping role assignment")
+            logger.info(f"Skipping role assignment - CourseCreatorRole: {CourseCreatorRole is not None}, has_role: {has_creator_role}")
+
+        print(f"🔄 UTILS DEBUG: Function completed successfully")
+        logger.info("Function completed successfully")
         return True
     except Exception as e:
         logger.error(f"Error: {str(e)}")
