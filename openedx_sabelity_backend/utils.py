@@ -40,76 +40,81 @@ def update_course_creator_status(user, status='granted'):
         username = user.username or ""
         username_upper = username.upper()
 
-        existing_org = (
+        # 1) Ensure Organization exists (created in uppercase)
+        org_for_user = (
             Organization.objects.filter(short_name__iexact=username).first()
             or Organization.objects.filter(name__iexact=username).first()
         )
+        if org_for_user is None and username:
+            org_for_user, _created = Organization.objects.get_or_create(
+                name=username_upper,
+                short_name=username_upper,
+            )
 
-        org_for_user = existing_org
-
-        # Prefer DB lookup to avoid creating objects when we can short-circuit.
-        course_creator = getattr(user, "coursecreator", None)
-        if course_creator is None and CourseCreator is not None:
-            course_creator = CourseCreator.objects.filter(user=user).first()
-
+        # 2) Ensure Stripe customer exists and persist mapping
         stripe_customer = StripeCustomer.objects.filter(user=user).first()
-
-        # If everything already exists, omit any further work.
-        if (
-            course_creator is not None
-            and course_creator.state == status
-            and existing_org is not None
-            and stripe_customer is not None
-            and bool(getattr(stripe_customer, "stripe_customer_id", None))
-        ):
-            return True
-
-        admin_user = User.objects.filter(is_staff=True).first()
-
-        # 1) Ensure Stripe customer exists and persist mapping
-        if stripe_customer is None or not getattr(stripe_customer, "stripe_customer_id", None):
+        stripe_ready = stripe_customer is not None and bool(
+            getattr(stripe_customer, "stripe_customer_id", None)
+        )
+        if not stripe_ready:
             customer_service = CustomerService()
             customer = customer_service.get_or_create_customer(user)
             StripeCustomer.objects.update_or_create(
                 user=user,
                 defaults={'stripe_customer_id': customer['id']}
             )
+            stripe_ready = True
 
-        # 2) Ensure Organization exists (created in uppercase)
-        if existing_org is None:
-            if username:
-                org_for_user, _created = Organization.objects.get_or_create(
-                    name=username_upper,
-                    short_name=username_upper,
-                )
-        else:
-            org_for_user = existing_org
+        # 3) Ensure CourseCreator exists and is scoped to user's organization
+        if CourseCreator is None:
+            raise AttributeError("CourseCreator model is unavailable in this environment")
 
-        # 3) Update CourseCreator status
+        course_creator = CourseCreator.objects.filter(user=user).first()
+        created_cc = False
         if course_creator is None:
-            if CourseCreator is None:
-                raise AttributeError("CourseCreator model is unavailable in this environment")
-            course_creator, created_cc = CourseCreator.objects.get_or_create(user=user)
+            course_creator = CourseCreator.objects.create(user=user)
+            created_cc = True
 
-            # On creation: restrict to user's org only.
-            if created_cc:
-                if hasattr(course_creator, "all_organizations"):
-                    course_creator.all_organizations = False
+        org_assigned = True
+        if org_for_user is not None:
+            org_assigned = course_creator.organizations.filter(pk=org_for_user.pk).exists()
 
-                if org_for_user is not None and hasattr(course_creator, "organizations"):
-                    try:
-                        course_creator.organizations.set([org_for_user])
-                    except Exception:
-                        # If the relation name differs in this environment, ignore.
-                        pass
-
-        if course_creator.state == status:
+        already_ok = (
+            course_creator.state == status
+            and course_creator.all_organizations is False
+            and org_assigned
+            and stripe_ready
+        )
+        if already_ok:
             return True
 
-        course_creator.state = status
-        course_creator.admin = admin_user
-        course_creator.save()
-        course_creator.refresh_from_db()
+        # Ensure the user is NOT granted access to all orgs
+        needs_save = False
+        if course_creator.all_organizations is not False:
+            course_creator.all_organizations = False
+            needs_save = True
+
+        # Ensure org assignment
+        if org_for_user is not None and not org_assigned:
+            if created_cc:
+                course_creator.organizations.set([org_for_user])
+            else:
+                course_creator.organizations.add(org_for_user)
+
+        # Ensure desired state
+        if course_creator.state != status:
+            course_creator.state = status
+            needs_save = True
+
+        if needs_save:
+            admin_user = User.objects.filter(is_staff=True).first()
+            if admin_user is None:
+                raise RuntimeError(
+                    "No staff user found (required as CourseCreator.admin for post_save side-effects)"
+                )
+            course_creator.admin = admin_user
+            course_creator.save()
+            course_creator.refresh_from_db()
 
         return True
     except Exception as e:
