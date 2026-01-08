@@ -45,6 +45,8 @@ def update_course_creator_status(user, status='granted'):
             or Organization.objects.filter(name__iexact=username).first()
         )
 
+        org_for_user = existing_org
+
         # Prefer DB lookup to avoid creating objects when we can short-circuit.
         course_creator = getattr(user, "coursecreator", None)
         if course_creator is None and CourseCreator is not None:
@@ -75,16 +77,31 @@ def update_course_creator_status(user, status='granted'):
 
         # 2) Ensure Organization exists (created in uppercase)
         if existing_org is None:
-            Organization.objects.get_or_create(
-                name=username_upper,
-                short_name=username_upper,
-            )
+            if username:
+                org_for_user, _created = Organization.objects.get_or_create(
+                    name=username_upper,
+                    short_name=username_upper,
+                )
+        else:
+            org_for_user = existing_org
 
         # 3) Update CourseCreator status
         if course_creator is None:
             if CourseCreator is None:
                 raise AttributeError("CourseCreator model is unavailable in this environment")
-            course_creator, _created = CourseCreator.objects.get_or_create(user=user)
+            course_creator, created_cc = CourseCreator.objects.get_or_create(user=user)
+
+            # On creation: restrict to user's org only.
+            if created_cc:
+                if hasattr(course_creator, "all_organizations"):
+                    course_creator.all_organizations = False
+
+                if org_for_user is not None and hasattr(course_creator, "organizations"):
+                    try:
+                        course_creator.organizations.set([org_for_user])
+                    except Exception:
+                        # If the relation name differs in this environment, ignore.
+                        pass
 
         if course_creator.state == status:
             return True
