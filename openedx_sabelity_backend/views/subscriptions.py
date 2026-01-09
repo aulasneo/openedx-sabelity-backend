@@ -760,12 +760,23 @@ class SubscriptionViewSet(viewsets.ViewSet):
                         unit_amount = None
                         total_amount = None
 
-                        # Try price.unit_amount and amount fields
-                        price_obj = line.get('price') if isinstance(line, dict) else None
-                        if price_obj is not None and isinstance(price_obj, dict):
-                            unit_amount = price_obj.get('unit_amount')
+                        # Try price.unit_amount and amount fields (support object and dict)
+                        price_obj = None
+                        if hasattr(line, 'price'):
+                            price_obj = line.price
+                        elif isinstance(line, dict):
+                            price_obj = line.get('price')
 
-                        total_amount = line.get('amount') if isinstance(line, dict) else None
+                        if price_obj is not None:
+                            if hasattr(price_obj, 'unit_amount'):
+                                unit_amount = price_obj.unit_amount
+                            elif isinstance(price_obj, dict):
+                                unit_amount = price_obj.get('unit_amount')
+
+                        if hasattr(line, 'amount'):
+                            total_amount = line.amount
+                        elif isinstance(line, dict):
+                            total_amount = line.get('amount')
 
                         lines_data.append({
                             'id': line_id,
@@ -876,6 +887,8 @@ class SubscriptionViewSet(viewsets.ViewSet):
                     sub_status = subscription_status_map.get(sub_id)
 
                     amount_major = (invoice.amount_paid or 0) / 100.0
+
+                    # (Reverted) Do not extract detailed line items here; keep billing_history minimal
 
                     # Try to infer product/plan information from the first invoice line
                     subscription_name = None
