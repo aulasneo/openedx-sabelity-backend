@@ -2,6 +2,7 @@ from datetime import datetime
 import stripe
 import requests
 
+from django.conf import settings
 from django.shortcuts import redirect, render
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -218,6 +219,14 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 # Just log the error and continue
 
             # Prepare context for template
+            from urllib.parse import urlparse
+            cms_site_name = getattr(settings, 'CMS_BASE', None)
+            if not cms_site_name:
+                cms_root_url = getattr(settings, 'CMS_ROOT_URL', None)
+                if cms_root_url:
+                    cms_site_name = urlparse(cms_root_url).netloc
+            if not cms_site_name:
+                cms_site_name = 'studio'
             context = {
                 'session_id': session_id,
                 'subscription_id': subscription_id,
@@ -229,6 +238,7 @@ class SubscriptionViewSet(viewsets.ViewSet):
                 'payment_status': session.get('payment_status'),
                 'customer_email': session.get('customer_details', {}).get('email', request.user.email),
                 'timestamp': datetime.now(),
+                'cms_site_name': cms_site_name
             }
 
             return render(request, 'openedx_sabelity_backend/success_subscription.html', context)
