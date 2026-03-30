@@ -65,7 +65,7 @@ distlib==0.3.9
     # via
     #   -r requirements/ci.txt
     #   virtualenv
-django==4.2.17
+django==4.2.20
     # via
     #   -c https://raw.githubusercontent.com/edx/edx-lint/master/edx_lint/files/common_constraints.txt
     #   -r requirements/quality.txt
@@ -85,19 +85,19 @@ django-waffle==4.2.0
     # via
     #   -r requirements/quality.txt
     #   edx-django-utils
-djangorestframework==3.15.2
+djangorestframework==3.14.0
     # via -r requirements/quality.txt
 dnspython==2.7.0
     # via
     #   -r requirements/quality.txt
     #   pymongo
-edx-django-utils==7.1.0
+edx-django-utils==7.4.0
     # via -r requirements/quality.txt
 edx-i18n-tools==1.6.3
     # via -r requirements/dev.in
 edx-lint==5.4.1
     # via -r requirements/quality.txt
-edx-opaque-keys==2.11.0
+edx-opaque-keys==3.0.0
     # via -r requirements/quality.txt
 exceptiongroup==1.2.2
     # via
@@ -139,7 +139,7 @@ newrelic==10.4.0
     # via
     #   -r requirements/quality.txt
     #   edx-django-utils
-openedx-atlas==0.6.2
+openedx-atlas==0.7.0
     # via -r requirements/quality.txt
 packaging==24.2
     # via

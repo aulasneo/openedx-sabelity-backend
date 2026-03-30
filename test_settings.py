@@ -42,6 +42,7 @@ LOCALE_PATHS = [
 ROOT_URLCONF = 'openedx_sabelity_backend.urls'
 
 SECRET_KEY = 'insecure-secret-key'
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 MIDDLEWARE = (
     'django.contrib.auth.middleware.AuthenticationMiddleware',
@@ -54,6 +55,7 @@ TEMPLATES = [{
     'APP_DIRS': False,
     'OPTIONS': {
         'context_processors': [
+            'django.template.context_processors.request',  # this is required for admin navigation
             'django.contrib.auth.context_processors.auth',  # this is required for admin
             'django.contrib.messages.context_processors.messages',  # this is required for admin
         ],

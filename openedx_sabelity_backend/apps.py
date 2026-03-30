@@ -3,12 +3,15 @@ openedx_sabelity_backend Django application initialization.
 """
 
 from django.apps import AppConfig
-from edx_django_utils.plugins.constants import PluginURLs, PluginSettings
+from edx_django_utils.plugins.constants import PluginSettings, PluginURLs
+
 
 class OpenedxSabelityBackendConfig(AppConfig):
     """
     Configuration for the openedx_sabelity_backend Django application.
     """
+
+    default_auto_field = 'django.db.models.BigAutoField'
     name = 'openedx_sabelity_backend'
 
     plugin_app = {

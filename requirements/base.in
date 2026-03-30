@@ -1,9 +1,9 @@
 # Core requirements for using this application
 -c constraints.txt
 
-Django                     # Web application framework
+Django>=4.2,<4.3          # Teak uses Django 4.2
 django-model-utils         # Provides TimeStampedModel abstract base class
-openedx-atlas             # Open edX utilities
-edx-django-utils          # Required for plugin functionality
-edx-opaque-keys           # Required for course key handling
-djangorestframework       # Required for API development
+openedx-atlas>=0.7,<0.8   # Teak pins openedx-atlas 0.7.x
+edx-django-utils>=7.4,<8  # Teak pins edx-django-utils 7.4.x
+edx-opaque-keys>=3,<4     # Teak pins edx-opaque-keys 3.x
+djangorestframework>=3.14,<3.15  # Teak pins DRF 3.14.x
