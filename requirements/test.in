@@ -3,7 +3,7 @@
 
 -r base.txt               # Core dependencies for this package
 
-Django==4.2.20           # Keep the tox test env aligned with Teak
+Django==5.2.13           # Keep the tox test env aligned with Ulmo
 pytest-cov                # pytest extension for code coverage statistics
 pytest-django             # pytest extension for better Django support
-code-annotations          # provides commands used by the pii_check make target.
+code-annotations<3        # 3.x requires Python 3.12; stay on the latest 3.11-compatible line

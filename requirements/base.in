@@ -1,9 +1,9 @@
 # Core requirements for using this application
 -c constraints.txt
 
-Django>=4.2,<4.3          # Teak uses Django 4.2
+Django>=5.2,<5.3          # Ulmo uses Django 5.2
 django-model-utils         # Provides TimeStampedModel abstract base class
-openedx-atlas>=0.7,<0.8   # Teak pins openedx-atlas 0.7.x
-edx-django-utils>=7.4,<8  # Teak pins edx-django-utils 7.4.x
-edx-opaque-keys>=3,<4     # Teak pins edx-opaque-keys 3.x
-djangorestframework>=3.14,<3.15  # Teak pins DRF 3.14.x
+openedx-atlas>=0.7,<0.8   # Ulmo still uses openedx-atlas 0.7.x
+edx-django-utils>=8,<9    # Ulmo pins edx-django-utils 8.x
+edx-opaque-keys>=4,<5     # Ulmo pins edx-opaque-keys 4.x
+djangorestframework>=3.16,<3.18  # Ulmo-era DRF 3.16+ works with Django 5.2

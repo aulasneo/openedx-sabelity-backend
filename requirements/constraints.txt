@@ -10,3 +10,8 @@
 
 # Common constraints for edx repos
 -c https://raw.githubusercontent.com/edx/edx-lint/master/edx_lint/files/common_constraints.txt
+
+# `edx-django-utils` 8.x and the local bootstrap toolchain resolve `click` to
+# different versions on this repository's index snapshot; pin the last known
+# installable release to keep the generated lockfiles reproducible.
+click==8.1.8
