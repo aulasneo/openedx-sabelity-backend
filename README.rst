@@ -22,6 +22,13 @@ organization. It should make clear where this fits into the overall Open edX
 codebase and should be oriented towards people who are new to the Open edX
 project.
 
+Compatibility
+*************
+
+This version targets Open edX **Verawood**, Python **3.12**, and Django **5.2**.
+See ``docs/verawood.rst`` for the platform API review and upgrade checks.
+Run ``tox -e py312-django52,quality,pii_check,docs`` to validate locally.
+
 Getting Started with Development
 ********************************
 

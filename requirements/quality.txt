@@ -6,19 +6,21 @@
 #
 asgiref==3.11.1
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   django
-astroid==4.0.4
+astroid==4.3.4
     # via
     #   pylint
     #   pylint-celery
 cffi==2.0.0
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   pynacl
-click==8.1.8
+click==8.3.3
     # via
-    #   -c requirements/constraints.txt
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   click-log
     #   code-annotations
@@ -26,11 +28,12 @@ click==8.1.8
     #   edx-lint
 click-log==0.4.0
     # via edx-lint
-code-annotations==2.3.2
+code-annotations==3.0.0
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   edx-lint
-coverage[toml]==7.13.5
+coverage[toml]==7.17.0
     # via
     #   -r requirements/test.txt
     #   pytest-cov
@@ -39,6 +42,8 @@ dill==0.4.1
 django==5.2.13
     # via
     #   -c https://raw.githubusercontent.com/edx/edx-lint/master/edx_lint/files/common_constraints.txt
+    #   -c requirements/verawood.txt
+    #   -r requirements/test.txt
     #   django-crum
     #   django-model-utils
     #   django-waffle
@@ -46,31 +51,42 @@ django==5.2.13
     #   edx-django-utils
 django-crum==0.7.9
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   edx-django-utils
 django-model-utils==5.0.0
-    # via -r requirements/test.txt
+    # via
+    #   -c requirements/verawood.txt
+    #   -r requirements/test.txt
 django-waffle==5.0.0
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   edx-django-utils
 djangorestframework==3.17.1
-    # via -r requirements/test.txt
+    # via
+    #   -c requirements/verawood.txt
+    #   -r requirements/test.txt
 dnspython==2.8.0
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   pymongo
 edx-django-utils==8.0.1
-    # via -r requirements/test.txt
-edx-lint==6.0.0
+    # via
+    #   -c requirements/verawood.txt
+    #   -r requirements/test.txt
+edx-lint==6.2.0
     # via -r requirements/quality.in
 edx-opaque-keys==4.0.0
-    # via -r requirements/test.txt
-iniconfig==2.3.0
+    # via
+    #   -c requirements/verawood.txt
+    #   -r requirements/test.txt
+iniconfig==2.3.1
     # via
     #   -r requirements/test.txt
     #   pytest
-isort==8.0.1
+isort==9.0.2
     # via
     #   -r requirements/quality.in
     #   pylint
@@ -78,42 +94,48 @@ jinja2==3.1.6
     # via
     #   -r requirements/test.txt
     #   code-annotations
-markupsafe==3.0.3
+markupsafe==3.0.4
     # via
     #   -r requirements/test.txt
     #   jinja2
 mccabe==0.7.0
     # via pylint
+mypy-extensions==1.1.0
+    # via isort
 openedx-atlas==0.7.0
-    # via -r requirements/test.txt
-packaging==26.1
+    # via
+    #   -c requirements/verawood.txt
+    #   -r requirements/test.txt
+packaging==26.3
     # via
     #   -r requirements/test.txt
     #   pytest
-platformdirs==4.9.6
+platformdirs==4.13.5
     # via pylint
-pluggy==1.6.0
+pluggy==1.7.0
     # via
     #   -r requirements/test.txt
     #   pytest
     #   pytest-cov
 psutil==7.2.2
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   edx-django-utils
-pycodestyle==2.14.0
+pycodestyle==2.15.0
     # via -r requirements/quality.in
 pycparser==3.0
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   cffi
 pydocstyle==6.3.0
     # via -r requirements/quality.in
-pygments==2.20.0
+pygments==2.21.0
     # via
     #   -r requirements/test.txt
     #   pytest
-pylint==4.0.5
+pylint==4.1.3
     # via
     #   edx-lint
     #   pylint-celery
@@ -121,30 +143,32 @@ pylint==4.0.5
     #   pylint-plugin-utils
 pylint-celery==0.3
     # via edx-lint
-pylint-django==2.7.0
+pylint-django==2.8.0
     # via edx-lint
 pylint-plugin-utils==0.9.0
     # via
     #   pylint-celery
     #   pylint-django
-pymongo==4.17.0
+pymongo==4.4.0
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   edx-opaque-keys
 pynacl==1.6.2
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   edx-django-utils
-pytest==9.0.3
+pytest==9.1.1
     # via
     #   -r requirements/test.txt
     #   pytest-cov
     #   pytest-django
 pytest-cov==7.1.0
     # via -r requirements/test.txt
-pytest-django==4.12.0
+pytest-django==4.14.0
     # via -r requirements/test.txt
-python-slugify==8.0.4
+python-slugify==9.1.3
     # via
     #   -r requirements/test.txt
     #   code-annotations
@@ -154,14 +178,16 @@ pyyaml==6.0.3
     #   code-annotations
 six==1.17.0
     # via edx-lint
-snowballstemmer==3.0.1
+snowballstemmer==3.1.1
     # via pydocstyle
 sqlparse==0.5.5
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   django
 stevedore==5.7.0
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   code-annotations
     #   edx-django-utils
@@ -170,13 +196,16 @@ text-unidecode==1.3
     # via
     #   -r requirements/test.txt
     #   python-slugify
-tomlkit==0.14.0
-    # via pylint
+tomlkit==0.15.2
+    # via
+    #   edx-lint
+    #   pylint
 typing-extensions==4.15.0
     # via
+    #   -c requirements/verawood.txt
     #   -r requirements/test.txt
     #   edx-opaque-keys
 
 # The following packages are considered to be unsafe in a requirements file:
-setuptools==82.0.1
+setuptools==84.2.1
     # via -r requirements/quality.in

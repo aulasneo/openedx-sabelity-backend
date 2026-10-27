@@ -2,5 +2,5 @@
 
 -c constraints.txt
 
-click==8.1.8              # Keep the bootstrap toolchain on a version available in the current index
-pip-tools==7.4.1          # Contains pip-compile, used to generate pip requirements files
+click                     # Shared version constrained to Verawood
+pip-tools>=7.5,<8          # Contains pip-compile, used to generate pip requirements files

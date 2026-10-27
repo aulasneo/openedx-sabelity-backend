@@ -1,0 +1,24 @@
+# Shared dependency snapshot from openedx/openedx-platform release/verawood.
+# https://github.com/openedx/openedx-platform/blob/release/verawood/requirements/edx/base.txt
+# Source blob: 80f6fb238836f5ba0dab6be9d9c8af90827f6c68; reviewed 2026-10-26.
+# Update deliberately when adopting a newer platform snapshot.
+asgiref==3.11.1
+cffi==2.0.0
+click==8.3.3
+code-annotations==3.0.0
+django==5.2.13
+django-crum==0.7.9
+django-model-utils==5.0.0
+django-waffle==5.0.0
+djangorestframework==3.17.1
+dnspython==2.8.0
+edx-django-utils==8.0.1
+edx-opaque-keys==4.0.0
+openedx-atlas==0.7.0
+psutil==7.2.2
+pycparser==3.0
+pymongo==4.4.0
+pynacl==1.6.2
+sqlparse==0.5.5
+stevedore==5.7.0
+typing-extensions==4.15.0

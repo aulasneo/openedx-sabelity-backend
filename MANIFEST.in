@@ -3,4 +3,5 @@ include LICENSE.txt
 include README.rst
 include requirements/base.in
 include requirements/constraints.txt
+include requirements/verawood.txt
 recursive-include openedx_sabelity_backend *.html *.png *.gif *.js *.css *.jpg *.jpeg *.svg

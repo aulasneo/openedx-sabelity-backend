@@ -14,7 +14,11 @@ Change Log
 Unreleased
 **********
 
-*
+* Target Open edX Verawood with Python 3.12 and Django 5.2.
+* Align dependencies with Verawood and regenerate dependency locks.
+* Replace the stale Django 4.2 CI target with Python 3.12 / Django 5.2.
+* Verify the retained CMS course-deletion service contract and add regression
+  coverage for deletion options, missing courses, authentication, and failures.
 
 0.1.0 – 2025-01-03
 **********************************************
